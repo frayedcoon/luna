@@ -59,7 +59,7 @@ void led_loop(void) {
         if (conn) {
             int32_t reply = 0;
 
-            int ret = ktimed_read(conn, io_buffer, 8, 100);
+            int ret = ktimed_read(conn, io_buffer, 2, 100);
             if (ret > 0) {
                 if (strncmp(io_buffer, "1", 2) == 0) {
                     LOG_DBG("Enable control received");

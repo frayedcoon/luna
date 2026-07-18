@@ -25,6 +25,10 @@ typedef enum {
     TIM4  = TIM4_BASE
     ,
 #endif
+#ifdef HAS_TIM5
+    TIM5  = TIM5_BASE
+    ,
+#endif
 #ifdef HAS_TIM6
     TIM6  = TIM6_BASE
     ,
@@ -35,6 +39,18 @@ typedef enum {
 #endif
 #ifdef HAS_TIM8
     TIM8  = TIM8_BASE
+    ,
+#endif
+#ifdef HAS_TIM9
+    TIM9  = TIM9_BASE
+    ,
+#endif
+#ifdef HAS_TIM10
+    TIM10 = TIM10_BASE
+    ,
+#endif
+#ifdef HAS_TIM11
+    TIM11 = TIM11_BASE
     ,
 #endif
 #ifdef HAS_TIM15
