@@ -89,6 +89,7 @@ static int terminal_process_command(const char *buffer) {
                 } else {
                     LOG_ERR("No entry point in '%s'", path_buf);
                 }
+                elf_unload_exe(bin);
             } else {
                 LOG_ERR("Failed to load '%s'", path_buf);
             }
