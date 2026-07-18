@@ -41,6 +41,7 @@
 #define SHPR3                               REGISTER_32(SCB_BASE + 0x20)
 #define CFSR                                REGISTER_32(SCB_BASE + 0x28)
 #define HFSR                                REGISTER_32(SCB_BASE + 0x2C)
+#define MMFAR                               REGISTER_32(SCB_BASE + 0x34)
 #define BFAR                                REGISTER_32(SCB_BASE + 0x38)
 
 //! NVIC

@@ -6,7 +6,10 @@
 typedef enum service_ports_t {
     VFS_PORT = 0x00,
     LED_PORT = 0x01,
+    SENSOR_PORT = 0x02,
 } service_ports;
+
+#if !KERNEL
 
 void yield(void);
 
@@ -16,11 +19,11 @@ void signal(const void *object);
 
 void sleep(int msec);
 
-void *malloc(uint32_t size);
+void *malloc(uint16_t size);
 
-void *zmalloc(uint32_t size);
+void *zmalloc(uint16_t size);
 
-void *realloc(void *ptr, uint32_t size);
+void *realloc(void *ptr, uint16_t size);
 
 void free(void *ptr);
 
@@ -63,5 +66,11 @@ void *decline(uint8_t port, const void *client);
 
 const
 void *select(uint8_t port);
+
+void std_io(const void **stdio);
+
+int debug_level(int level);
+
+#endif
 
 #endif

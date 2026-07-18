@@ -1,5 +1,14 @@
 #include "lib/parser.h"
-#include "kernel/syscall.h"
+
+#if KERNEL
+#include "kernel/memory.h"
+#define alloc_fn cell_alloc
+#define free_fn  cell_free
+#else
+#include "lib/syscall.h"
+#define alloc_fn malloc
+#define free_fn  free
+#endif
 
 static
 char *get_arg(const char *buffer, char *begin,
@@ -46,7 +55,7 @@ char *get_arg(const char *buffer, char *begin,
     int str_len = end - begin + 1;
 
     //! allocating and copying entry string
-    char *arg = malloc(str_len + 1);
+    char *arg = alloc_fn(str_len + 1);
     memcpy(arg, begin, str_len);
     arg[str_len] = 0;
 
@@ -54,7 +63,7 @@ char *get_arg(const char *buffer, char *begin,
 }
 
 list_ifc *parse_buffer(const char* buffer, char delimiter, int wrapping) {
-    list_ifc *lst = list_create();
+    list_ifc *lst = list_create(alloc_fn, free_fn);
     if (!lst) {
         return NULL;
     }
@@ -64,7 +73,7 @@ list_ifc *parse_buffer(const char* buffer, char delimiter, int wrapping) {
     char *arg = get_arg(buffer, token, delimiter, wrapping);
     while (arg) {
         if (!lst->insert_after(lst, NULL, arg)) {
-            lst->destroy(lst, free);
+            lst->destroy(lst, free_fn);
             return NULL;
         }
 

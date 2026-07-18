@@ -10,13 +10,18 @@ typedef struct list_node_t {
     const struct list_node_t       *nxt;
 } list_node;
 
-typedef void (*list_ctx_dstor)  (void *data_ptr);
+typedef void (*list_ctx_dstor)   (void *data_ptr);
+
+typedef void* (*list_allocator)  (uint32_t size);
+typedef void (*list_deallocator) (void *data_ptr);
 
 typedef struct list_ifc_t {
     const
     list_node* (*get_front)     (struct list_ifc_t *ifc);
     const
     list_node* (*get_back)      (struct list_ifc_t *ifc);
+    const
+    void*      (*get_idx)       (struct list_ifc_t *ifc, unsigned idx);
     const
     list_node* (*insert_before) (struct list_ifc_t *ifc,
                                  const list_node *node, void *ptr);
@@ -32,6 +37,6 @@ typedef struct list_ifc_t {
     void       (*destroy)       (struct list_ifc_t *ifc, list_ctx_dstor dstor);
 } list_ifc;
 
-list_ifc *list_create(void);
+list_ifc *list_create(list_allocator allocator, list_deallocator deallocator);
 
 #endif

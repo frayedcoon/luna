@@ -26,7 +26,7 @@
 #define EXTI_BASE                           0x40013C00
 #define SYSCFG_BASE                         0x40013800
 #define SPI4_BASE                           0x40013400
-#define SPI1_BASE                           0x40014000
+#define SPI1_BASE                           0x40013000
 #define SDIO_BASE                           0x40012C00
 #define ADC1_BASE                           0x40012000
 #define USART6_BASE                         0x40011400

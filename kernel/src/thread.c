@@ -173,7 +173,7 @@ void scheduler_destroy(void) {
 }
 
 int scheduler_init(void) {
-    sched_ctx.threads = list_create();
+    sched_ctx.threads = list_create(cell_alloc, cell_free);
     if (!sched_ctx.threads) {
         return -1;
     }
@@ -181,6 +181,7 @@ int scheduler_init(void) {
     foreach_srv (srv) {
         fill_stack_watermark(srv->data->context.sp_base, srv->data->context.stack_size -
             (sizeof(hw_context_frame) / CORE_STACK_ALIGNMENT));
+        ((sw_context_frame *)(srv->data->context.sw_frame))->r8 = (uint32_t) srv;
     }
 
     sched_ctx.last_thread = NULL;
@@ -195,9 +196,7 @@ int thread_stack_used(const thread_ctx *ctx) {
         return -1;
     }
 
-    int stack_free = core_context_stack_unused(&ctx->data->context, THREAD_DEFAULT_STACK_SIZE);
-
-    return (stack_free > 0) ? (THREAD_DEFAULT_STACK_SIZE - stack_free) : stack_free;
+    return thread_stack_size(ctx) - core_context_stack_unused(&ctx->data->context, thread_stack_size(ctx));
 }
 
 int thread_stack_size(const thread_ctx *ctx) {
@@ -245,6 +244,7 @@ void *thread_create(void (*task)(), const char *name, uint8_t priority) {
         cell_free(thread);
         return NULL;
     }
+    ((sw_context_frame *)(thread->data->context.sw_frame))->r8 = (uint32_t) thread;
 
     thread->data->wakeup = clock_get();
 
@@ -252,12 +252,14 @@ void *thread_create(void (*task)(), const char *name, uint8_t priority) {
 
     thread->data->state.priority = priority;
 
-    thread->name = strdup(name);
+    thread->name = cell_alloc(strsize(name));
     if (!thread->name) {
         core_context_deinit(&thread->data->context);
         cell_free(thread->data);
         cell_free(thread);
     }
+
+    strcpy((void *) thread->name, name);
 
     ret = scheduler->add_thread(thread);
     if (ret) {
@@ -276,10 +278,6 @@ void thread_delay(int32_t msec) {
     if (thread) {
         thread->data->wakeup = clock_get() + msec;
     }
-}
-
-void thread_yield(void) {
-    thread_delay(0);
 }
 
 void thread_suspend(const thread_ctx *thread, const void *wait_for) {

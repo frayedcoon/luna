@@ -22,6 +22,22 @@
 #define HAS_USART2
 #define HAS_USART3
 
+#define HAS_SPI1
+#define HAS_SPI2
+#define HAS_SPI3
+
+#define HAS_I2C1
+#define HAS_I2C2
+#define HAS_I2C3
+
+#define SPI2_GPIO_PORT    GPIOB
+#define SPI2_CS_PIN       12
+#define SPI2_CSK_PIN      13
+#define SPI2_MISO_PIN     14
+#define SPI2_MOSI_PIN     15
+
+#define SD_SPI SPI2
+
 #define USART1_PORT       GPIOA
 #define USART1_TX_PIN     9
 #define USART1_RX_PIN     10
@@ -34,8 +50,20 @@
 #define LED_GPIO_PIN      3
 
 #define DHT_GPIO_PORT     GPIOB
-#define DHT_GPIO_PIN      4
+#define DHT_GPIO_PIN      10
 #define DHT_TIMER         TIM1
+
+#define MPU6050_I2C       I2C1
+#define MPU6050_I2C_PORT  GPIOB
+#define MPU6050_SCL_PIN   8
+#define MPU6050_SDA_PIN   9
+
+#define BMP280_SPI        SPI1
+#define BMP280_PORT       GPIOB
+#define BMP280_CS_PIN     0
+#define BMP280_SCK_PIN     3
+#define BMP280_MISO_PIN    4
+#define BMP280_MOSI_PIN    5
 
 #define STDIO USART2
 
@@ -47,5 +75,7 @@
 #define PCD8544_PIN_DC    7
 #define PCD8544_PIN_DIN   8
 #define PCD8544_PIN_CLK   9
+
+#define CLOCK_FREQ        64000000
 
 #endif

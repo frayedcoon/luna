@@ -1,7 +1,8 @@
 #include "driver/sd_spi.h"
 #include "target/cfg.h"
-#include "kernel/syscall.h"
+#include "kernel/memory.h"
 #include "platform/clock.h"
+#include "common/log.h"
 
 #define CMD_RECV_TRY_CNT   0x800
 #define CMD_NUM_TRY        0x80
@@ -148,32 +149,45 @@ static uint8_t sd_cmd(spi_iface *spi, uint8_t cmd, uint32_t arg, uint8_t *res, u
     return ret;
 }
 
-static int read_reg(spi_iface *spi, uint8_t *buf, uint32_t buf_size) {
-    spi->select(spi, 0);
-
-    int now = clock_get();
-    uint8_t ret = 0xff;
-    while (ret == 0xff && (clock_get() - now < READ_TIMEOUT_MSEC)) {
-        ret = spi->rx_byte(spi);
-    }
-
-    if (clock_get() - now >= READ_TIMEOUT_MSEC || ret != START_BLOCK_TOK) {
-        spi->rx_byte(spi);
-        spi->select(spi, 1);
+static int read_csd(spi_iface *spi, uint8_t *csd) {
+    if (!spi) {
         return -1;
     }
 
-    spi->receive(spi, buf, buf_size);
+    uint8_t ret = sd_cmd(spi, 0x09, 0x00, NULL, 0);
+    if (ret) {
+        return -2;
+    }
+
+    spi->select(spi, 0);
+
+    int now = clock_get();
+    ret = 0xff;
+    do {
+        ret = spi->rx_byte(spi);
+        if (clock_get() - now > READ_TIMEOUT_MSEC) {
+            break;
+        }
+    } while(ret == 0xff);
+
+    if (ret != START_BLOCK_TOK) {
+        spi->rx_byte(spi);
+        spi->select(spi, 1);
+        return -3;
+    }
+
+    spi->receive(spi, csd, REG_SIZE);
 
     //! CRC
-    spi->rx_byte(spi);
-    spi->rx_byte(spi);
+    uint16_t crc = spi->rx_byte(spi);
+    crc <<= 8;
+    crc |= spi->rx_byte(spi);
 
     spi->rx_byte(spi);
 
     spi->select(spi, 1);
 
-    return 0;
+    return !(crc == crc16(csd, REG_SIZE));
 }
 
 static int sd_init_sequence(sd_spi_ctx *ctx) {
@@ -184,7 +198,7 @@ static int sd_init_sequence(sd_spi_ctx *ctx) {
         ctx->spi->rx_byte(ctx->spi);
     }
 
-    tmout = CMD_NUM_TRY;
+    tmout = 16;
     int ret = 0;
     while (tmout-- && !FLAG_GET(ret, SD_R1_IDLE)) {
         ret = sd_cmd(ctx->spi, 0x00, 0x00, NULL, 0);
@@ -227,20 +241,21 @@ static int sd_init_sequence(sd_spi_ctx *ctx) {
         do {
             ret = sd_cmd(ctx->spi, 0x37, 0x00, NULL, 0);
             ret = sd_cmd(ctx->spi, 0x29, OCR_HC_FLAG, recv_buf, CMD_RX_SIZE);
-        } while (ret && (clock_get() - now < ACMD41_TMOUT_MSEC));
-        if (clock_get() - now >= ACMD41_TMOUT_MSEC)  {
-            return -3;
-        }
+            if (clock_get() - now >= ACMD41_TMOUT_MSEC)  {
+                return -3;
+            }
+        } while (ret);
+
 
         ctx->stat.type = SD_V2;
 
-        ret = sd_cmd(ctx->spi, 0x3A, 0x0, recv_buf, CMD_RX_SIZE);
+        ret = sd_cmd(ctx->spi, 0x3A, 0x00, recv_buf, CMD_RX_SIZE);
         if (ret == 0x00) {
             uint32_t ocr_reg = (recv_buf[0] << 0x18) | (recv_buf[1] << 0x10) |
                 (recv_buf[2] << 0x08) | (recv_buf[3] << 0x0);
-                if (FLAG_GET(ocr_reg, OCR_HC_FLAG)) {
-                    ctx->stat.type = SD_SDHC;
-                }
+            if (FLAG_GET(ocr_reg, OCR_HC_FLAG)) {
+                ctx->stat.type = SD_SDHC;
+            }
         } else {
             return -4;
         }
@@ -260,14 +275,10 @@ static int sd_init_sequence(sd_spi_ctx *ctx) {
             break;
     }
 
-    ret = sd_cmd(ctx->spi, 0x09, 0x00, NULL, 0);
+    uint8_t csd[REG_SIZE];
+    ret = read_csd(ctx->spi, csd);
     if (ret) {
         return -7;
-    }
-
-    uint8_t csd[REG_SIZE];
-    if (read_reg(ctx->spi, csd, REG_SIZE)) {
-        return -8;
     }
 
     if (ctx->stat.type == SD_MMC) {
@@ -316,11 +327,14 @@ static int sd_spi_read(disk_ifc *ifc, uint32_t blk, uint8_t *buf) {
 
     int now = clock_get();
     ret = 0xff;
-    while (ret == 0xff && (clock_get() - now < READ_TIMEOUT_MSEC)) {
+    do {
         ret = ctx->spi->rx_byte(ctx->spi);
-    }
+        if (clock_get() - now > READ_TIMEOUT_MSEC) {
+            break;
+        }
+    } while(ret == 0xff);
 
-    if ((clock_get() - now >= READ_TIMEOUT_MSEC) || ret != START_BLOCK_TOK) {
+    if (ret != START_BLOCK_TOK) {
         ctx->spi->rx_byte(ctx->spi);
         ctx->spi->select(ctx->spi, 1);
         return -3;
@@ -408,7 +422,7 @@ static void sd_spi_destroy(disk_ifc *ifc) {
 
     SPI_OFF(ctx->spi);
 
-    free(ctx);
+    cell_free(ctx);
 }
 
 disk_ifc *sd_spi_init(const spi_config *cfg) {
@@ -423,7 +437,7 @@ disk_ifc *sd_spi_init(const spi_config *cfg) {
         return NULL;
     }
 
-    sd_spi_ctx *ctx = malloc(sizeof(sd_spi_ctx));
+    sd_spi_ctx *ctx = cell_alloc(sizeof(sd_spi_ctx));
     if (!ctx) {
         return NULL;
     }

@@ -1,6 +1,7 @@
 #include "fs/ext2.h"
-#include "kernel/syscall.h"
+#include "kernel/memory.h"
 #include "lib/string.h"
+#include "common/log.h"
 
 #define SB_OFFSET           0x400
 #define SB_SIZE             0x400
@@ -266,16 +267,14 @@ static int read_direct_block(ext2_ctx *ctx, file_read_opt *opt, uint32_t block) 
         return -1;
     }
     uint32_t to_read = opt->buf_size;
-    if (to_read > ctx->block_size) {
-        to_read = ctx->block_size;
+    if (to_read + opt->block_offset > ctx->block_size) {
+        to_read = ctx->block_size - opt->block_offset;
     }
     memcpy(opt->buf, ctx->block + opt->block_offset, to_read);
     opt->buf += to_read;
     opt->buf_size -= to_read;
 
     opt->block_offset = 0;
-
-    opt->block_num++;
 
     //! stop reading, buffer filled
     return (opt->buf_size ? 0 : -2);
@@ -289,7 +288,7 @@ static int read_indirect_block(ext2_ctx *ctx, file_read_opt *opt, uint32_t block
         ret = -1;
         goto end;
     }
-    cached_block = malloc(ctx->block_size);
+    cached_block = cell_alloc(ctx->block_size);
     if (!cached_block) {
         ret = -2;
         goto end;
@@ -316,7 +315,7 @@ static int read_indirect_block(ext2_ctx *ctx, file_read_opt *opt, uint32_t block
     end:
 
     if (cached_block) {
-        free(cached_block);
+        cell_free(cached_block);
     }
 
     return ret;
@@ -370,7 +369,7 @@ static inode *find_inode(ext2_ctx *ctx, uint32_t idx) {
 
         disk_read_block(ctx, inode_table + block);
 
-        inode *inode = (void *) (ctx->block + (index * ctx->inode_size));
+        inode *inode = (void *) (ctx->block + ((index * ctx->inode_size) % ctx->block_size));
 
         return inode;
     }
@@ -385,7 +384,7 @@ static list_ifc *dir_attach_children(ext2_ctx *ctx, inode *ind, file_desc *paren
         return NULL;
     }
 
-    uint8_t *cached_block = malloc(ctx->block_size);
+    uint8_t *cached_block = cell_alloc(ctx->block_size);
     if (!cached_block) {
         goto end;
     }
@@ -397,7 +396,7 @@ static list_ifc *dir_attach_children(ext2_ctx *ctx, inode *ind, file_desc *paren
 
     while (displacement < ctx->block_size) {
         if (!list) {
-            list = list_create();
+            list = list_create(cell_alloc, cell_free);
             if (!list) {
                 goto end;
             }
@@ -419,9 +418,9 @@ static list_ifc *dir_attach_children(ext2_ctx *ctx, inode *ind, file_desc *paren
             uint32_t name_size  = dir->name_len + 1;
             uint32_t total_size = sizeof(file_desc) + name_size + sizeof(ext2_desc_priv_data);
 
-            file_desc *node = malloc(total_size);
+            file_desc *node = cell_alloc(total_size);
             if (!node || !list->insert_after(list, NULL, node)) {
-                list->destroy(list, free);
+                list->destroy(list, cell_free);
                 goto end;
             }
 
@@ -471,7 +470,7 @@ static list_ifc *dir_attach_children(ext2_ctx *ctx, inode *ind, file_desc *paren
     end:
 
     if (cached_block) {
-        free(cached_block);
+        cell_free(cached_block);
     }
 
     return list;
@@ -491,7 +490,7 @@ static file_desc *ext2_mount(fs_ifc *ifc, const char *root_path) {
     uint32_t name_size  = strsize(root_path);
     uint32_t total_size = sizeof(file_desc) + name_size + sizeof(ext2_desc_priv_data);
 
-    file_desc *root = malloc(total_size);
+    file_desc *root = cell_alloc(total_size);
     if (!root) {
         return NULL;
     }
@@ -569,27 +568,38 @@ static int ext2_read_dir(file_desc *file, uint8_t *buf, uint32_t buf_size, uint3
 static int ext2_read(fs_ifc *ifc, file_desc *file, uint8_t *buf, uint32_t buf_size, uint32_t offset) {
     ext2_ctx *ctx = (ext2_ctx *) ifc;
     if (!ctx) {
+        LOG_ERR("ext2_read: ctx is NULL");
         return -1;
     }
 
     if (!file) {
+        LOG_ERR("ext2_read: file descriptor is NULL");
         return -2;
     }
 
     if (!buf || !buf_size) {
+        LOG_ERR("ext2_read: invalid buffer pointer 0x%08x or buf_size %d", (uint32_t)buf, buf_size);
         return -3;
     }
 
+    int ret = -4;
     switch (file->type) {
         case F_TYPE_REG:
-            return ext2_read_file(ctx, file, buf, buf_size, offset);
+            ret = ext2_read_file(ctx, file, buf, buf_size, offset);
+            break;
         case F_TYPE_DIR:
-            return ext2_read_dir(file, buf, buf_size, offset);
+            ret = ext2_read_dir(file, buf, buf_size, offset);
+            break;
         case F_TYPE_INV:
+            LOG_ERR("ext2_read: invalid file type F_TYPE_INV");
             break;
     }
 
-    return -4;
+    if (ret < 0) {
+        LOG_ERR("ext2_read: failed with ret %d for %s (type=%d, size=%d, offset=%d)", ret, file->name, file->type, buf_size, offset);
+    }
+
+    return ret;
 }
 
 fs_ifc *ext2_init(disk_ifc *disk, uint32_t disk_blk) {
@@ -601,7 +611,7 @@ fs_ifc *ext2_init(disk_ifc *disk, uint32_t disk_blk) {
     disk->get_stat(disk, &disk_stat);
 
     uint32_t to_read = SB_SIZE * 2;
-    uint8_t *sb_buf = malloc(to_read);
+    uint8_t *sb_buf = cell_alloc(to_read);
     if (!sb_buf) {
         return NULL;
     }
@@ -611,7 +621,7 @@ fs_ifc *ext2_init(disk_ifc *disk, uint32_t disk_blk) {
     uint8_t *ptr = sb_buf;
     while (to_read) {
         if (disk->read(disk, disk_blk, ptr)) {
-            free(sb_buf);
+            cell_free(sb_buf);
             return NULL;
         }
         disk_blk++;
@@ -622,7 +632,7 @@ fs_ifc *ext2_init(disk_ifc *disk, uint32_t disk_blk) {
     ext2_superblock *sb_data = (ext2_superblock *) (sb_buf + SB_OFFSET);
 
     if (sb_data->magic != EXT2_MAGIC) {
-        free(sb_buf);
+        cell_free(sb_buf);
         return NULL;
     }
 
@@ -637,15 +647,15 @@ fs_ifc *ext2_init(disk_ifc *disk, uint32_t disk_blk) {
     }
 
     if (group_count_blocks != group_count_inodes) {
-        free(sb_buf);
+        cell_free(sb_buf);
         return NULL;
     }
 
     uint32_t block_size = (LOG_SIZE_BASE << sb_data->log_block_size);
 
-    free(sb_buf);
+    cell_free(sb_buf);
 
-    ext2_ctx *ctx = malloc(sizeof(ext2_ctx) + block_size);
+    ext2_ctx *ctx = cell_alloc(sizeof(ext2_ctx) + block_size);
     if (!ctx) {
         return NULL;
     }

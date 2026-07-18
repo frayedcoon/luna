@@ -4,7 +4,7 @@
 #include "common/log.h"
 #include "fs/fs.h"
 
-static int cat_cmd_handler(list_ifc *args) {
+int cat_cmd_handler(list_ifc *args) {
     if (args->size(args) != 2) {
         return -1;
     }
@@ -48,4 +48,6 @@ static int cat_cmd_handler(list_ifc *args) {
     return 0;
 }
 
-TERMINAL_CMD(cat, cat_cmd_handler);
+#if KERNEL
+TERMINAL_CMD(cat, cat_cmd_handler, "Print file contents");
+#endif

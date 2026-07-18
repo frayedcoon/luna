@@ -1,5 +1,6 @@
 #include "platform/spi.h"
-#include "kernel/syscall.h"
+#include "kernel/memory.h"
+#include "common/log.h"
 
 typedef struct spi_regs_t {
     uint32_t cr1;
@@ -98,6 +99,14 @@ static int spi_transmit_receive(spi_iface *iface, const uint8_t *tx_buf, uint8_t
         return -1;
     }
 
+    // Clear RXNE and OVR before starting transaction to avoid overrun lockup
+    volatile uint32_t temp;
+    while (ctx->regs->sr & BIT(0)) {
+        temp = ctx->regs->dr;
+    }
+    temp = ctx->regs->sr;
+    (void)temp;
+
     while (len) {
         while (!transmitter_available(ctx));
         ctx->regs->dr = tx_buf ? *tx_buf++ : 0xff;
@@ -189,7 +198,7 @@ static void spi_destroy(spi_iface *iface) {
         spi_iface **iface_ptr = spi_base_to_iface((spi) ctx_ptr->regs);
 
         if (*iface_ptr == iface) {
-            free(iface);
+            cell_free(iface);
             *iface_ptr = NULL;
         }
     }
@@ -203,7 +212,7 @@ static void spi_destroy(spi_iface *iface) {
  * @return     SPI interface
  */
 static spi_iface *spi_iface_create(spi spi_base) {
-    spi_ctx *ctx = malloc(sizeof(spi_ctx));
+    spi_ctx *ctx = cell_alloc(sizeof(spi_ctx));
     if (!ctx) {
         return NULL;
     }
@@ -324,11 +333,16 @@ spi_iface *spi_iface_get(spi spi_base) {
 void spi_init(spi spi_base, const spi_config *config) {
     spi_iface **spi_iface = spi_base_to_iface(spi_base);
 
+    if (*spi_iface) {
+        return;
+    }
+
     *spi_iface = spi_iface_create(spi_base);
     if (!*spi_iface) {
         return;
     }
     if (!spi_iface_init(*spi_iface, config)) {
         (*spi_iface)->destroy(*spi_iface);
+        *spi_iface = NULL;
     }
 }

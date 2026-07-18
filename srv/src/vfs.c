@@ -3,6 +3,8 @@
 #include "common/sys.h"
 #include "lib/parser.h"
 #include "kernel/socket.h"
+#include "kernel/memory.h"
+#include "arch/svc.h"
 #include "platform/clock.h"
 #include "fs/fs.h"
 #include "fs/mbr.h"
@@ -10,6 +12,7 @@
 #include "platform/spi.h"
 #include "driver/sd_spi.h"
 #include "app/terminal.h"
+#include "srv/kernel_api.h"
 
 #define VFS_CONNECTIONS_MAX        0x08
 
@@ -24,16 +27,6 @@ typedef struct vfs_fd_t {
     file_desc *file;
     uint32_t   fpos;
 } vfs_fd;
-
-typedef struct vfs_rw_req_t {
-    int      fd;
-    uint32_t size;
-    char     buf[];
-} vfs_rw_req;
-
-typedef struct vfs_fd_req_t {
-    int fd;
-} vfs_fd_req;
 
 static list_ifc *open_fd = NULL;
 
@@ -51,6 +44,8 @@ static const spi_config cfg = {
     .miso_pin  = SPI2_MISO_PIN,
     .mosi_pin  = SPI2_MOSI_PIN,
 };
+
+
 
 static int fd_find(int fd) {
     const list_node *node = open_fd->get_front(open_fd);
@@ -78,8 +73,9 @@ static inline int gen_fd(void) {
 }
 
 static int vfs_send_reply(const void *conn, int ret_code, const char *reply_buf, uint32_t buf_sz) {
-    vfs_reply * reply = malloc(sizeof(vfs_reply) + buf_sz);
+    vfs_reply * reply = cell_alloc(sizeof(vfs_reply) + buf_sz);
     if (!reply) {
+        LOG_ERR("vfs_send_reply: cell_alloc failed, size=%u", sizeof(vfs_reply) + buf_sz);
         return -1;
     }
 
@@ -93,12 +89,16 @@ static int vfs_send_reply(const void *conn, int ret_code, const char *reply_buf,
     uint32_t offset = 0;
     char *buf = (void *) reply;
     do {
-        ret =  write(conn, buf + offset, sizeof(vfs_reply) + buf_sz - offset);
+        ret =  kwrite(conn, buf + offset, sizeof(vfs_reply) + buf_sz - offset);
+        if (ret < 0) {
+            LOG_ERR("vfs_send_reply: kwrite failed, ret=%d", ret);
+            break;
+        }
         offset += ret;
-        sleep(1);
+        ksleep(1);
     } while (ret >= 0 && offset < sizeof(vfs_reply) + buf_sz);
 
-    free(reply);
+    cell_free(reply);
 
     return ret;
 }
@@ -199,33 +199,47 @@ static int vfs_open(const void *conn, vfs_command *command, file_desc *root, fs_
     file_desc *to_open = NULL;
     int ret = -1;
 
+    LOG_DBG("vfs_open: opening path='%s'", command->buf);
+
     list_ifc *entries = parse_buffer(command->buf, '/', 0);
     if (!entries) {
+        LOG_ERR("vfs_open: failed to parse path");
         goto reply;
     }
 
     to_open = resolve_helper(entries, root);
     if (to_open) {
-        if (!fd_get_by_desc(to_open)) {
-            vfs_fd *fd = malloc(sizeof(vfs_fd));
+        const list_node *existing = fd_get_by_desc(to_open);
+        if (!existing) {
+            vfs_fd *fd = cell_alloc(sizeof(vfs_fd));
             if (fd) {
                 fd->fd = gen_fd();
                 fd->file = to_open;
                 fd->fpos = 0;
 
                 if (!open_fd->insert_after(open_fd, NULL, fd)) {
-                    free(fd);
+                    LOG_ERR("vfs_open: failed to insert fd into open_fd list");
+                    cell_free(fd);
                 } else {
                     ret = fd->fd;
+                    LOG_DBG("vfs_open: successfully opened '%s', fd=%d", command->buf, ret);
                 }
+            } else {
+                LOG_ERR("vfs_open: failed to allocate memory for vfs_fd");
             }
+        } else {
+            vfs_fd *fd = existing->ptr;
+            ret = fd->fd;
+            LOG_DBG("vfs_open: file '%s' already open, reusing fd=%d", command->buf, ret);
         }
+    } else {
+        LOG_ERR("vfs_open: resolve_helper failed to find path '%s'", command->buf);
     }
 
     reply:
 
     if (entries) {
-        entries->destroy(entries, free);
+        entries->destroy(entries, cell_free);
     }
 
     return vfs_send_reply(conn, ret, NULL, 0);
@@ -261,11 +275,17 @@ static int vfs_read(const void *conn, vfs_command *command, file_desc *root, fs_
 
     vfs_rw_req *req = (void *) &command->buf;
 
-    uint8_t read_buf[VFS_BUF_MAX];
+    uint8_t *read_buf = cell_alloc(VFS_BUF_MAX);
+    if (!read_buf) {
+        return vfs_send_reply(conn, -1, NULL, 0);
+    }
 
     int read = 0;
 
     uint32_t read_sz = req->size;
+    if (read_sz > VFS_BUF_MAX) {
+        read_sz = VFS_BUF_MAX;
+    }
 
     const list_node *node = fd_get(req->fd);
     if (node) {
@@ -278,9 +298,39 @@ static int vfs_read(const void *conn, vfs_command *command, file_desc *root, fs_
 
             ret = read;
         }
+    } else {
+        LOG_ERR("vfs_read: fd %d not found in open_fd!", req->fd);
+        const list_node *curr = open_fd->get_front(open_fd);
+        while (curr) {
+            vfs_fd *v_fd = curr->ptr;
+            LOG_ERR("  open_fd entry: fd=%d, file=%s", v_fd->fd, v_fd->file->name);
+            curr = curr->nxt;
+        }
     }
 
-    return vfs_send_reply(conn, ret, (char *) read_buf, read);
+    int send_ret = vfs_send_reply(conn, ret, (char *) read_buf, read);
+    cell_free(read_buf);
+    return send_ret;
+}
+
+static int vfs_seek(const void *conn, vfs_command *command, file_desc *root, fs_ifc *fs) {
+    (void) root;
+    (void) fs;
+
+    int ret = -1;
+
+    vfs_rw_req *req = (void *) &command->buf;
+
+    const list_node *node = fd_get(req->fd);
+    if (node) {
+        vfs_fd *fd = node->ptr;
+
+        fd->fpos = req->size;
+
+        ret = 0;
+    }
+
+    return vfs_send_reply(conn, ret, NULL, 0);
 }
 
 static int vfs_write(const void *conn, vfs_command *command, file_desc *root, fs_ifc *fs) {
@@ -299,7 +349,30 @@ static int vfs_close(const void *conn, vfs_command *command, file_desc *root, fs
 
     const list_node *node = fd_get(req->fd);
     if (node) {
-        open_fd->delete(open_fd, node, free);
+        open_fd->delete(open_fd, node, cell_free);
+        ret = 0;
+    }
+
+    return vfs_send_reply(conn, ret, NULL, 0);
+}
+
+static int vfs_get_cwd(const void *conn, vfs_command *command, file_desc *root, fs_ifc *fs) {
+    (void) command;
+    (void) root;
+    (void) fs;
+
+    const char *path = fs_current_path_get();
+    int len = strsize(path);
+    return vfs_send_reply(conn, len, path, len);
+}
+
+static int vfs_set_cwd(const void *conn, vfs_command *command, file_desc *root, fs_ifc *fs) {
+    (void) root;
+    (void) fs;
+
+    int ret = -1;
+    if (command->buf[0] != '\0') {
+        fs_current_path_set(command->buf);
         ret = 0;
     }
 
@@ -307,11 +380,14 @@ static int vfs_close(const void *conn, vfs_command *command, file_desc *root, fs
 }
 
 static vfs_handler handlers[] = {
-    [VFS_OPEN] = vfs_open,
-    [VFS_STAT] = vfs_stat,
-    [VFS_READ] = vfs_read,
-    [VFS_WRITE] = vfs_write,
-    [VFS_CLOSE] = vfs_close,
+    [VFS_OPEN]    = vfs_open,
+    [VFS_STAT]    = vfs_stat,
+    [VFS_READ]    = vfs_read,
+    [VFS_SEEK]    = vfs_seek,
+    [VFS_WRITE]   = vfs_write,
+    [VFS_CLOSE]   = vfs_close,
+    [VFS_GET_CWD] = vfs_get_cwd,
+    [VFS_SET_CWD] = vfs_set_cwd,
 };
 
 int fstat(int fd, file_stat *stat) {
@@ -321,7 +397,7 @@ int fstat(int fd, file_stat *stat) {
 
     int ret = -1;
 
-    const void *conn = connect(VFS_PORT, sizeof(vfs_reply) + sizeof(file_stat));
+    const void *conn = kconnect(VFS_PORT, sizeof(vfs_reply) + sizeof(file_stat));
     if (conn) {
         vfs_command cmd = {
             .command = VFS_STAT,
@@ -330,17 +406,17 @@ int fstat(int fd, file_stat *stat) {
             .fd = fd,
         };
 
-        if (write(conn, &cmd, sizeof(vfs_command)) == sizeof(vfs_command) &&
-            write(conn, &req, sizeof(vfs_fd_req)) == sizeof(vfs_fd_req)) {
+        if (kwrite(conn, &cmd, sizeof(vfs_command)) == sizeof(vfs_command) &&
+            kwrite(conn, &req, sizeof(vfs_fd_req)) == sizeof(vfs_fd_req)) {
 
             vfs_reply reply;
-            if (timed_read(conn, &reply, sizeof(vfs_reply), 100) == sizeof(vfs_reply) &&
-                timed_read(conn, stat, sizeof(file_stat), 100) == sizeof(file_stat)) {
+            if (ktimed_read(conn, &reply, sizeof(vfs_reply), 5000) == sizeof(vfs_reply) &&
+                ktimed_read(conn, stat, sizeof(file_stat), 5000) == sizeof(file_stat)) {
                 ret = reply.ret;
             }
         }
 
-        close(conn);
+        kclose(conn);
     }
 
     return ret;
@@ -353,22 +429,27 @@ int fopen(const char *path) {
 
     int ret = -1;
 
-    const void *conn = connect(VFS_PORT, sizeof(vfs_command) + strsize(path));
+    uint32_t conn_buf_sz = sizeof(vfs_command) + strsize(path);
+    if (conn_buf_sz < sizeof(vfs_reply)) {
+        conn_buf_sz = sizeof(vfs_reply);
+    }
+
+    const void *conn = kconnect(VFS_PORT, conn_buf_sz);
     if (conn) {
         vfs_command cmd = {
             .command = VFS_OPEN,
         };
-
-        if (write(conn, &cmd, sizeof(vfs_command)) == sizeof(vfs_command) &&
-            write(conn, path, strsize(path)) == strsize(path)) {
-
+        int w1 = kwrite(conn, &cmd, sizeof(vfs_command));
+        int w2 = kwrite(conn, path, strsize(path));
+        if (w1 == sizeof(vfs_command) && w2 == strsize(path)) {
             vfs_reply reply;
-            if (timed_read(conn, &reply, sizeof(vfs_reply), 100) == sizeof(vfs_reply)) {
+            int r_read = ktimed_read(conn, &reply, sizeof(vfs_reply), 5000);
+            if (r_read == sizeof(vfs_reply)) {
                 ret = reply.ret;
             }
         }
 
-        close(conn);
+        kclose(conn);
     }
 
     return ret;
@@ -379,9 +460,18 @@ int fread(int fd, char *buf, uint32_t buf_size) {
         return -1;
     }
 
+    if (buf_size > VFS_BUF_MAX) {
+        buf_size = VFS_BUF_MAX;
+    }
+
     int ret = -1;
 
-    const void *conn = connect(VFS_PORT, sizeof(vfs_command) + buf_size);
+    uint32_t conn_buf_sz = sizeof(vfs_command) + sizeof(vfs_rw_req);
+    if (conn_buf_sz < sizeof(vfs_reply) + buf_size) {
+        conn_buf_sz = sizeof(vfs_reply) + buf_size;
+    }
+
+    const void *conn = kconnect(VFS_PORT, conn_buf_sz);
     if (conn) {
         vfs_command cmd = {
             .command = VFS_READ,
@@ -390,15 +480,21 @@ int fread(int fd, char *buf, uint32_t buf_size) {
             .fd = fd,
             .size = buf_size,
         };
-        if (write(conn, &cmd, sizeof(vfs_command)) == sizeof(vfs_command) &&
-            write(conn, &req, sizeof(vfs_rw_req)) == sizeof(vfs_rw_req)) {
+        int w1 = kwrite(conn, &cmd, sizeof(vfs_command));
+        int w2 = kwrite(conn, &req, sizeof(vfs_rw_req));
+        if (w1 == sizeof(vfs_command) && w2 == sizeof(vfs_rw_req)) {
 
             vfs_reply reply;
-            if (timed_read(conn, &reply, sizeof(vfs_reply), 100) == sizeof(vfs_reply)) {
+            int r_read = ktimed_read(conn, &reply, sizeof(vfs_reply), 5000);
+            if (r_read == sizeof(vfs_reply)) {
+                if (reply.ret <= 0) {
+                    LOG_ERR("fread: server returned EOF/error: %d", reply.ret);
+                }
                 int offset = 0;
                 while (offset < reply.ret) {
-                    ret = timed_read(conn, buf + offset, buf_size - offset, 100);
+                    ret = ktimed_read(conn, buf + offset, reply.ret - offset, 5000);
                     if (ret < 0) {
+                        LOG_ERR("fread: ktimed_read data failed, ret=%d", ret);
                         break;
                     }
 
@@ -406,10 +502,60 @@ int fread(int fd, char *buf, uint32_t buf_size) {
 
                     ret = offset;
                 }
+            } else {
+                LOG_ERR("fread: ktimed_read reply failed, returned %d instead of %d", r_read, sizeof(vfs_reply));
+            }
+        } else {
+            LOG_ERR("fread: kwrite failed, w1=%d (expected %d), w2=%d (expected %d)", w1, sizeof(vfs_command), w2, sizeof(vfs_rw_req));
+        }
+
+        kclose(conn);
+    } else {
+        LOG_ERR("fread: kconnect to VFS_PORT failed");
+    }
+
+    return ret;
+}
+
+int fread_all(int fd, void *buf, uint32_t buf_size) {
+    int read = 0;
+    int ret = -1;
+    do {
+        char *chr_buf = buf;
+        ret = fread(fd, chr_buf + read, buf_size);
+        if (ret > 0) {
+            read += ret;
+            buf_size -= ret;
+        } else {
+            return ret;
+        }
+    } while (buf_size);
+
+    return read;
+}
+
+int fseek(int fd, uint32_t pos) {
+    int ret = -1;
+
+    const void *conn = kconnect(VFS_PORT, sizeof(vfs_command) + sizeof(vfs_rw_req));
+    if (conn) {
+        vfs_command cmd = {
+            .command = VFS_SEEK,
+        };
+        vfs_rw_req req = {
+            .fd = fd,
+            .size = pos,
+        };
+        if (kwrite(conn, &cmd, sizeof(vfs_command)) == sizeof(vfs_command) &&
+            kwrite(conn, &req, sizeof(vfs_rw_req)) == sizeof(vfs_rw_req)) {
+
+            vfs_reply reply;
+            if (ktimed_read(conn, &reply, sizeof(vfs_reply), 5000) == sizeof(vfs_reply)) {
+                ret = reply.ret;
             }
         }
 
-        close(conn);
+        kclose(conn);
     }
 
     return ret;
@@ -425,7 +571,7 @@ int fwrite(int fd, const char *buf, uint32_t buf_size) {
 int fclose(int fd) {
     int ret = -1;
 
-    const void *conn = connect(VFS_PORT, sizeof(vfs_reply) + sizeof(vfs_fd_req));
+    const void *conn = kconnect(VFS_PORT, sizeof(vfs_reply) + sizeof(vfs_fd_req));
     if (conn) {
         vfs_command cmd = {
             .command = VFS_CLOSE,
@@ -434,19 +580,75 @@ int fclose(int fd) {
             .fd = fd,
         };
 
-        if (write(conn, &cmd, sizeof(vfs_command)) == sizeof(vfs_command) &&
-            write(conn, &req, sizeof(vfs_fd_req)) == sizeof(vfs_fd_req)) {
+        if (kwrite(conn, &cmd, sizeof(vfs_command)) == sizeof(vfs_command) &&
+            kwrite(conn, &req, sizeof(vfs_fd_req)) == sizeof(vfs_fd_req)) {
 
             vfs_reply reply;
-            if (timed_read(conn, &reply, sizeof(vfs_reply), 100) == sizeof(vfs_reply)) {
+            if (ktimed_read(conn, &reply, sizeof(vfs_reply), 5000) == sizeof(vfs_reply)) {
                 ret = reply.ret;
             }
         }
 
-        close(conn);
+        kclose(conn);
     }
 
     return ret;
+}
+
+static int vfs_read_command(const void *connection, char *io_buffer, uint32_t max_size) {
+    int ret = ktimed_read(connection, io_buffer, 1, 100);
+    if (ret != 1) {
+        LOG_ERR("vfs_read_command: cmd byte read failed, ret=%d", ret);
+        return -1;
+    }
+
+    uint8_t cmd_val = io_buffer[0];
+    uint32_t expected_extra = 0;
+
+    if (cmd_val == VFS_OPEN || cmd_val == VFS_SET_CWD) {
+        uint32_t len = 0;
+        char c = '\0';
+        do {
+            ret = ktimed_read(connection, &c, 1, 100);
+            if (ret != 1) {
+                LOG_ERR("vfs_read_command: path byte read failed, ret=%d", ret);
+                return -2;
+            }
+            if (len < max_size - 2) {
+                io_buffer[1 + len] = c;
+                len++;
+            } else {
+                LOG_ERR("vfs_read_command: path size overflow");
+                return -3;
+            }
+        } while (c != '\0');
+        return 1 + len;
+    } else {
+        if (cmd_val == VFS_STAT || cmd_val == VFS_CLOSE) {
+            expected_extra = sizeof(vfs_fd_req);
+        } else if (cmd_val == VFS_READ || cmd_val == VFS_SEEK || cmd_val == VFS_WRITE) {
+            expected_extra = sizeof(vfs_rw_req);
+        } else if (cmd_val == VFS_GET_CWD) {
+            expected_extra = 0;
+        } else {
+            LOG_ERR("vfs_read_command: junk command ID %02x", cmd_val);
+            return -4;
+        }
+
+        if (expected_extra > 0) {
+            uint32_t offset = 0;
+            while (offset < expected_extra) {
+                ret = ktimed_read(connection, io_buffer + 1 + offset, expected_extra - offset, 100);
+                if (ret > 0) {
+                    offset += ret;
+                } else {
+                    LOG_ERR("vfs_read_command: extra read failed, ret=%d, offset=%u", ret, offset);
+                    return -5;
+                }
+            }
+        }
+        return 1 + expected_extra;
+    }
 }
 
 void vfs_loop(void) {
@@ -456,68 +658,84 @@ void vfs_loop(void) {
         disk_ifc *disk = sd_spi_init(&cfg);
         if (disk) {
             disk_stat stat;
-            uint8_t buf[512];
-            if (!disk->read(disk, 0, buf)) {
-                disk->get_stat(disk, &stat);
-                for (unsigned i = 0; i < MBR_PART_COUNT; ++i) {
-                    part_info info;
-                    if (mbr_get_part_info(buf, i, &info)) {
-                        continue;
-                    }
+            uint8_t *buf = cell_alloc(512);
+            if (buf) {
+                if (!disk->read(disk, 0, buf)) {
+                    disk->get_stat(disk, &stat);
+                    for (unsigned i = 0; i < MBR_PART_COUNT; ++i) {
+                        part_info info;
+                        if (mbr_get_part_info(buf, i, &info)) {
+                            LOG_ERR("Failed to get partition %u", i);
+                            continue;
+                        }
 
-                    fs = ext2_init(disk, info.start_sector);
-                    if (fs) {
-                        root = fs->mount(fs, "/");
-                    }
+                        fs = ext2_init(disk, info.start_sector);
+                        if (fs) {
+                            root = fs->mount(fs, "/");
+                        } else {
+                            LOG_ERR("Failed to mount partition %u", i);
+                        }
 
-                    if (root) {
-                        printf("\nrootfs mounted\nsize: %u MB\n", info.size_mb);
-                        fs_current_path_set(root->name);
-                        break;
+                        if (root) {
+                            printf("\nrootfs mounted\nsize: %u MB\n", info.size_mb);
+                            fs_current_path_set(root->name);
+                            break;
+                        }
                     }
+                } else {
+                    LOG_ERR("Failed to read disk");
                 }
+                cell_free(buf);
+            } else {
+                LOG_ERR("Failed to allocate mount buffer");
             }
         }
 
-        sleep(1000);
+        ksleep(1000);
     }
 
-    int ret = socket(VFS_PORT);
+    int ret = ksocket(VFS_PORT);
     ASSERT(!ret);
 
-    open_fd = list_create();
+    open_fd = list_create(cell_alloc, cell_free);
     ASSERT(open_fd);
 
     while (1) {
-        sleep(1);
+        ksleep(1);
 
-        const void *client = listen(VFS_PORT);
+        const void *client = klisten(VFS_PORT);
         if (client) {
-            const void * conn = accept(VFS_PORT, client, VFS_REPL_BUFFER_SIZE);
+            const void * conn = kaccept(VFS_PORT, client, VFS_REPL_BUFFER_SIZE);
             if (!conn) {
                 LOG_DBG("Failed to accept sock connection");
             }
         }
 
-        const void *connection = select(VFS_PORT);
+        const void *connection = kselect(VFS_PORT);
         if (connection) {
-            const void *connection_peer = peer(connection);
+            const void *connection_peer = kpeer(connection);
             if (!connection_peer) {
                 LOG_ERR("sock peer not found");
                 continue;
             }
 
-            char io_buffer[VFS_SOCK_BUFFER_SIZE];
-            if (timed_read(connection, io_buffer, VFS_SOCK_BUFFER_SIZE, 100) >= (int) sizeof(vfs_command)) {
-                vfs_command *command = (void *) io_buffer;
-                if (command->command < sizeof(handlers)) {
-                    int ret = handlers[command->command](connection, command, root, fs);
-                    if (ret < 0) {
-                        LOG_ERR("Failed to respond control signal");
+            char *io_buffer = cell_alloc(VFS_SOCK_BUFFER_SIZE);
+            if (io_buffer) {
+                int cmd_len = vfs_read_command(connection, io_buffer, VFS_SOCK_BUFFER_SIZE);
+                if (cmd_len > 0) {
+                    vfs_command *command = (void *) io_buffer;
+                    if (command->command < sizeof(handlers) / sizeof(handlers[0])) {
+                        int ret = handlers[command->command](connection, command, root, fs);
+                        if (ret < 0) {
+                            LOG_ERR("Failed to respond control signal");
+                        }
                     }
+                } else {
+                    LOG_ERR("Junk command");
                 }
+                cell_free(io_buffer);
             } else {
-                LOG_ERR("Junk command");
+                LOG_ERR("Failed to allocate IO buffer");
             }
         }
     }

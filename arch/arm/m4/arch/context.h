@@ -109,4 +109,6 @@ int core_context_stack_unused(core_context *ctx, uint32_t stack_size);
  */
 void core_context_deinit(core_context *ctx);
 
+int is_handler_mode(void);
+
 #endif

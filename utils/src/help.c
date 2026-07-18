@@ -1,22 +1,26 @@
 #include "app/terminal.h"
-#include "kernel/thread.h"
 #include "lib/string.h"
-#include "common/log.h"
-#include "common/sys.h"
-#include "kernel/syscall.h"
-#include "kernel/mutex.h"
-#include "platform/clock.h"
-#include "platform/spi.h"
 
-#include "driver/sd_spi.h"
-#include "driver/disk.h"
-#include "fs/mbr.h"
-#include "fs/ext2.h"
+extern terminal_command_context _terminal_start;
+extern terminal_command_context _terminal_end;
 
-static int help_cmd_handler(list_ifc *args) {
+int help_cmd_handler(list_ifc *args) {
     (void) args;
+
+    printf("Available commands:\n");
+    for (terminal_command_context *cmd = (terminal_command_context *) &_terminal_start;
+         cmd < (terminal_command_context *) &_terminal_end;
+         cmd++) {
+        if (cmd->terminal_command_string) {
+            printf("  %-10s - %s\n",
+                   cmd->terminal_command_string,
+                   cmd->terminal_command_description ? cmd->terminal_command_description : "");
+        }
+    }
 
     return 0;
 }
 
-TERMINAL_CMD(help, help_cmd_handler);
+#if KERNEL
+TERMINAL_CMD(help, help_cmd_handler, "Show available commands and description");
+#endif

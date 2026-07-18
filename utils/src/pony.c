@@ -33,7 +33,7 @@ static const char pony_str[] =
 "       .:_-'      |       \\     |       \\  `.___/\n"
 "                   \\_______)     \\_______)\n";
 
-static int pony_cmd_handler(list_ifc *args) {
+int pony_cmd_handler(list_ifc *args) {
     int size = args->size(args);
     if (size == 1) {
         printf(pony_str);
@@ -43,4 +43,6 @@ static int pony_cmd_handler(list_ifc *args) {
     return -1;
 }
 
-TERMINAL_CMD(pony, pony_cmd_handler);
+#if KERNEL
+TERMINAL_CMD(pony, pony_cmd_handler, "Show a friendly pony");
+#endif

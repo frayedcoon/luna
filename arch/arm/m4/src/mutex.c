@@ -1,16 +1,17 @@
 #include "arch/mutex.h"
+#include "common/def.h"
 
 __attribute__((naked))
 void arch_mutex_lock(const void *mutex_handle, mutex_hook wait, const void *mutex_var) {
     asm volatile(
         "mov r3, #1                          \n\t"
         "try_lock:                           \n\t"
-        "ldrex r4, [r2]                      \n\t"
-        "cmp r4, r3                          \n\t"
+        "ldrex r12, [r2]                     \n\t"
+        "cmp r12, r3                         \n\t"
         "beq wait_label                      \n\t"
         "itte ne                             \n\t"
-        "strexne r4, r3, [r2]                \n\t"
-        "cmpne r4, #1                        \n\t"
+        "strexne r12, r3, [r2]               \n\t"
+        "cmpne r12, #1                       \n\t"
         "beq try_lock                        \n\t"
         "dmb                                 \n\t"
         "bx lr                               \n\t"

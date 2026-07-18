@@ -2,7 +2,10 @@
 #include "arch/core.h"
 #include "arch/nvic.h"
 #include "kernel/memory.h"
-#include "kernel/syscall.h"
+#include "kernel/thread.h"
+#include "lib/syscall.h"
+#include "kernel/mutex.h"
+#include "arch/context.h"
 
 #define OFFSET_CR1   0
 #define OFFSET_CR2   1
@@ -43,11 +46,14 @@ typedef struct usart_ctx_t {
     uint32_t    rx_pin;
 
     char       *buffer;
-    uint32_t    buffer_idx;
+    uint32_t    buffer_head;
+    uint32_t    buffer_tail;
     uint32_t    buffer_size;
-    int         buffer_locked;
 
     uint32_t   *register_base;
+
+    mutex       tx_mutex;
+    mutex       rx_mutex;
 } usart_ctx;
 
 /**
@@ -126,8 +132,8 @@ static int usart_iface_init(usart_iface *iface, const usart_config *config) {
     }
 
     ctx->buffer_size  = config->buffer_size;
-    ctx->buffer_idx   = 0;
-    ctx->buffer_locked = 0;
+    ctx->buffer_head  = 0;
+    ctx->buffer_tail  = 0;
 
     ctx->io_iface = gpio_iface_get(config->port);
     if (!ctx->io_iface) {
@@ -149,11 +155,11 @@ static int usart_iface_init(usart_iface *iface, const usart_config *config) {
     //! set baudrate divisor
     *(ctx->register_base + OFFSET_BRR)  = baud_rate_divisor;
     //! enable receiver/transmitter
-    *(ctx->register_base + OFFSET_CR1) |= (BIT2 | BIT3);
+    *(ctx->register_base + OFFSET_CR1) |= (BIT(2) | BIT(3));
     //! enable RXNE interrupt
-    *(ctx->register_base + OFFSET_CR1) |= BIT5;
+    *(ctx->register_base + OFFSET_CR1) |= BIT(5);
     //! enable usart
-    *(ctx->register_base + OFFSET_CR1) |= BIT0;
+    *(ctx->register_base + OFFSET_CR1) |= BIT(0);
 
     switch ((usart) ctx->register_base) {
 #ifdef HAS_USART1
@@ -189,16 +195,6 @@ static int usart_iface_init(usart_iface *iface, const usart_config *config) {
     return 1;
 }
 
-/**
- * @brief      check RXNE usart flag
- *
- * @param      ctx   usart context
- *
- * @return     RXNE flag
- */
-static int usart_receiver_available(usart_ctx *ctx) {
-    return (*(ctx->register_base + OFFSET_ISR) & BIT5);
-}
 
 /**
  * @brief      check TXE usart flag
@@ -208,7 +204,7 @@ static int usart_receiver_available(usart_ctx *ctx) {
  * @return     TXE flag
  */
 static int usart_transmitter_available(usart_ctx *ctx) {
-    return (*(ctx->register_base + OFFSET_ISR) & BIT7);
+    return (*(ctx->register_base + OFFSET_ISR) & BIT(7));
 }
 
 /**
@@ -217,7 +213,7 @@ static int usart_transmitter_available(usart_ctx *ctx) {
  * @param      iface  usart interface
  * @param[in]  data   character to send
  */
-static void usart_putc(usart_iface *iface, char data) {
+static void usart_putc_unlocked(usart_iface *iface, char data) {
     usart_ctx *ctx = (usart_ctx*) iface;
 
     while (!usart_transmitter_available(ctx));
@@ -225,131 +221,119 @@ static void usart_putc(usart_iface *iface, char data) {
     *(ctx->register_base + OFFSET_TDR) = data;
 
     if (data == '\n') {
-        usart_putc(iface, '\r');
+        usart_putc_unlocked(iface, '\r');
     }
 }
 
-/**
- * @brief      put a sring to usart transmitter with given length
- *
- * @param      iface  usart interface
- * @param[in]  data   string ptr
- * @param[in]  len    string length
- */
+static void usart_putc(usart_iface *iface, char data) {
+    usart_ctx *ctx = (usart_ctx*) iface;
+    int use_mutex = !is_handler_mode();
+
+    if (use_mutex) {
+        mutex_lock(&ctx->tx_mutex);
+    }
+
+    usart_putc_unlocked(iface, data);
+
+    if (use_mutex) {
+        mutex_unlock(&ctx->tx_mutex);
+    }
+}
+
 static void usart_nputs(usart_iface *iface, const char *data, uint32_t len) {
-    char *data_ptr = (char*) data;
+    usart_ctx *ctx = (usart_ctx*) iface;
+    int use_mutex = !is_handler_mode();
 
+    if (use_mutex) {
+        mutex_lock(&ctx->tx_mutex);
+    }
+
+    char *data_ptr = (char*) data;
     while (*data_ptr && len--) {
-        usart_putc(iface, *data_ptr);
+        usart_putc_unlocked(iface, *data_ptr);
         data_ptr++;
+    }
+
+    if (use_mutex) {
+        mutex_unlock(&ctx->tx_mutex);
     }
 }
 
-/**
- * @brief      put a sring to usart transmitter
- *
- * @param      iface  usart interface
- * @param[in]  data   string ptr
- */
 static void usart_puts(usart_iface *iface, const char *data) {
-    char *data_ptr = (char*) data;
+    usart_ctx *ctx = (usart_ctx*) iface;
+    int use_mutex = !is_handler_mode();
 
+    if (use_mutex) {
+        mutex_lock(&ctx->tx_mutex);
+    }
+
+    char *data_ptr = (char*) data;
     while (*data_ptr) {
-        usart_putc(iface, *data_ptr);
+        usart_putc_unlocked(iface, *data_ptr);
         data_ptr++;
     }
+
+    if (use_mutex) {
+        mutex_unlock(&ctx->tx_mutex);
+    }
 }
 
-/**
- * @brief      check if transfer to usart buffer locked
- *
- * @param      iface  usart inteface
- *
- * @return     locked/unlocked flag
- */
-static int usart_buffer_locked(usart_iface *iface) {
+static char usart_getc(usart_iface *iface) {
     usart_ctx *ctx = (usart_ctx*) iface;
+    int use_mutex = !is_handler_mode();
 
-    return ctx->buffer_locked;
-}
-
-/**
- * @brief      lock/unclok usart buffer
- *
- * @param      iface   usart interface
- * @param[in]  locked  lock/unlock flag
- */
-static void usart_set_buffer_locked(usart_iface *iface, int locked) {
-    usart_ctx *ctx = (usart_ctx*) iface;
-
-    ctx->buffer_locked = locked;
-}
-
-/**
- * @brief      get usart receiver buffer
- *
- * @param      iface  usart interface
- *
- * @return     usart receiver buffer
- */
-static char *usart_buffer_drain(usart_iface *iface) {
-    usart_ctx *ctx = (usart_ctx*) iface;
-
-    while (!ctx->buffer_locked) {
-        wait(iface);
+    if (use_mutex) {
+        mutex_lock(&ctx->rx_mutex);
     }
 
-    //! set null string terminator
-    ctx->buffer[ctx->buffer_idx] = 0;
+    while (ctx->buffer_head == ctx->buffer_tail) {
+        extern void sv_schedule_routine(void*);
+        thread_suspend(thread_get(NULL), iface);
+        sv_schedule_routine(NULL);
+    }
 
-    ctx->buffer_idx = 0;
+    char c = ctx->buffer[ctx->buffer_tail];
+    ctx->buffer_tail = (ctx->buffer_tail + 1) % ctx->buffer_size;
 
-    return ctx->buffer;
+    if (use_mutex) {
+        mutex_unlock(&ctx->rx_mutex);
+    }
+
+    return c;
 }
 
 /**
- * @brief      fill usart receiver buffer with incomming data
- *
- * @param      iface  usart interface
+ * @brief      check if character queue is non-empty
  */
-static int usart_buffer_consume(usart_iface *iface) {
+static int usart_hasc(usart_iface *iface) {
     usart_ctx *ctx = (usart_ctx*) iface;
+    return ctx->buffer_head != ctx->buffer_tail;
+}
 
+/**
+ * @brief      USART interrupt receiver data handler
+ */
+static int usart_rx_handler(usart_iface *iface) {
+    usart_ctx *ctx = (usart_ctx*) iface;
     int ready = 0;
 
-    while (usart_receiver_available(ctx)) {
-        if (ctx->buffer_locked) {
-            //! ingnore all incomming data while buffer is not drained
-            *(ctx->register_base + OFFSET_RQR) |= BIT3;
-
-            continue;
-        }
-
-        if (ctx->buffer_idx >= ctx->buffer_size) {
-            ctx->buffer_idx = 0;
-        }
-
+    uint32_t isr = *(ctx->register_base + OFFSET_ISR);
+    while ((isr & BIT(5)) || (isr & (BIT(3) | BIT(2) | BIT(1) | BIT(0)))) {
         char input = *(ctx->register_base + OFFSET_RDR);
-
-        switch (input) {
-            case '\b':
-                if (ctx->buffer_idx > 0) {
-                    ctx->buffer_idx--;
-                    usart_puts(iface, "\b \b");
-                }
-                break;
-            case '\r':
-                *(ctx->register_base + OFFSET_RQR) |= BIT3;
-                usart_puts(iface, "\r\n");
-                ctx->buffer_locked = 1;
-                ready = 1;
-                break;
-            default:
-                ctx->buffer[ctx->buffer_idx] = input;
-                usart_putc(iface, input);
-                ctx->buffer_idx++;
-                break;
+        if (isr & (BIT(3) | BIT(2) | BIT(1) | BIT(0))) {
+            *(ctx->register_base + OFFSET_ICR) = isr & (BIT(3) | BIT(2) | BIT(1) | BIT(0));
         }
+        if (isr & BIT(5)) {
+            uint32_t next_head = (ctx->buffer_head + 1) % ctx->buffer_size;
+            if (next_head != ctx->buffer_tail) {
+                ctx->buffer[ctx->buffer_head] = input;
+                ctx->buffer_head = next_head;
+                ready = 1;
+            } else {
+                *(ctx->register_base + OFFSET_RQR) |= BIT(3);
+            }
+        }
+        isr = *(ctx->register_base + OFFSET_ISR);
     }
 
     return ready;
@@ -371,11 +355,10 @@ static usart_iface *usart_iface_create(usart usart_base) {
 
     iface->putc              = usart_putc;
     iface->puts              = usart_puts;
-    iface->nputs              = usart_nputs;
-    iface->buffer_drain      = usart_buffer_drain;
-    iface->buffer_consume    = usart_buffer_consume;
-    iface->buffer_locked     = usart_buffer_locked;
-    iface->set_buffer_locked = usart_set_buffer_locked;
+    iface->nputs             = usart_nputs;
+    iface->getc              = usart_getc;
+    iface->hasc              = usart_hasc;
+    iface->rx_handler        = usart_rx_handler;
     iface->destroy           = usart_destroy;
 
 
@@ -385,30 +368,33 @@ static usart_iface *usart_iface_create(usart usart_base) {
     ctx->buffer = NULL;
     ctx->io_iface = NULL;
 
+    ctx->tx_mutex.handle = 0;
+    ctx->rx_mutex.handle = 0;
+
     switch (usart_base) {
 #ifdef HAS_USART1
         case USART1:
-            RCC_APB2ENR |= BIT14;
+            RCC_APB2ENR |= BIT(14);
             break;
 #endif
 #ifdef HAS_USART2
         case USART2:
-            RCC_APB1ENR |= BIT17;
+            RCC_APB1ENR |= BIT(17);
             break;
 #endif
 #ifdef HAS_USART3
         case USART3:
-            RCC_APB1ENR |= BIT18;
+            RCC_APB1ENR |= BIT(18);
             break;
 #endif
 #ifdef HAS_USART4
         case USART4:
-            RCC_APB1ENR |= BIT19;
+            RCC_APB1ENR |= BIT(19);
             break;
 #endif
 #ifdef HAS_USART5
         case USART5:
-            RCC_APB1ENR |= BIT20;
+            RCC_APB1ENR |= BIT(20);
             break;
 #endif
         default:
