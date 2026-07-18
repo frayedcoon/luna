@@ -44,5 +44,5 @@ int pony_cmd_handler(list_ifc *args) {
 }
 
 #if KERNEL
-TERMINAL_CMD(pony, pony_cmd_handler);
+TERMINAL_CMD(pony, pony_cmd_handler, "Show a friendly pony");
 #endif

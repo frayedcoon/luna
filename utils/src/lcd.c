@@ -143,4 +143,4 @@ static int lcd_cmd_handler(list_ifc *args) {
     return -1;
 }
 
-TERMINAL_CMD(lcd, lcd_cmd_handler);
+TERMINAL_CMD(lcd, lcd_cmd_handler, "LCD screen control commands");

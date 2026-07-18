@@ -49,5 +49,5 @@ int cat_cmd_handler(list_ifc *args) {
 }
 
 #if KERNEL
-TERMINAL_CMD(cat, cat_cmd_handler);
+TERMINAL_CMD(cat, cat_cmd_handler, "Print file contents");
 #endif

@@ -143,5 +143,5 @@ int sensor_cmd_handler(list_ifc *args) {
 }
 
 #if KERNEL
-TERMINAL_CMD(sensor, sensor_cmd_handler);
+TERMINAL_CMD(sensor, sensor_cmd_handler, "Read onboard sensor data");
 #endif

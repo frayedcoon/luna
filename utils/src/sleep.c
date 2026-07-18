@@ -23,5 +23,5 @@ int sleep_cmd_handler(list_ifc *args) {
 }
 
 #if KERNEL
-TERMINAL_CMD(sleep, sleep_cmd_handler);
+TERMINAL_CMD(sleep, sleep_cmd_handler, "Sleep for a duration of milliseconds");
 #endif

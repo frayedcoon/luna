@@ -116,19 +116,246 @@ void terminal_init(void) {
     init_dynamic_linker();
 }
 
-static void terminal_loop(void) {
-    stdio->puts(stdio, "\n");
-    terminal_new_cmd();
-    while (1) {
-        const char *cmd_buffer = stdio->buffer_drain(stdio);
-        if (strlen(cmd_buffer) &&
-            terminal_process_command(cmd_buffer)) {
-            LOG_ERR("Invalid command/arguments. "
-                    "Type \"help\" for list of available commands.");
+#ifndef TERMINAL_HISTORY_SIZE
+#define TERMINAL_HISTORY_SIZE 10
+#endif
+
+#define MAX_CANDIDATES 64
+
+static char history[TERMINAL_HISTORY_SIZE][TERMINAL_INPUT_BUFFER_SIZE];
+static int history_count = 0;
+static int history_write_idx = 0;
+static char temp_buffer[TERMINAL_INPUT_BUFFER_SIZE];
+
+static void history_add(const char *cmd) {
+    if (strlen(cmd) == 0) return;
+    if (history_count > 0) {
+        int last_idx = (history_write_idx - 1 + TERMINAL_HISTORY_SIZE) % TERMINAL_HISTORY_SIZE;
+        if (strcmp(history[last_idx], cmd) == 0) {
+            return;
         }
-        terminal_new_cmd();
-        stdio->set_buffer_locked(stdio, 0);
+    }
+    strncpy(history[history_write_idx], cmd, TERMINAL_INPUT_BUFFER_SIZE - 1);
+    history[history_write_idx][TERMINAL_INPUT_BUFFER_SIZE - 1] = 0;
+    history_write_idx = (history_write_idx + 1) % TERMINAL_HISTORY_SIZE;
+    if (history_count < TERMINAL_HISTORY_SIZE) {
+        history_count++;
     }
 }
 
-KERNEL_SRV(terminal, terminal_loop, 4096, 1);
+static void trim_trailing_spaces(char *str) {
+    int len = strlen(str);
+    while (len > 0 && str[len - 1] == ' ') {
+        str[len - 1] = 0;
+        len--;
+    }
+}
+
+static uint32_t reprint_prev_len = 0;
+
+static void reprint_line(const char *buffer) {
+    stdio->putc(stdio, '\r');
+    stdio->puts(stdio, PROMPT_PREFIX);
+    stdio->puts(stdio, fs_current_path_get());
+    stdio->puts(stdio, PROMPT_POSTFIX);
+    stdio->puts(stdio, buffer);
+
+    uint32_t curr_len = strlen(buffer);
+    if (reprint_prev_len > curr_len) {
+        for (uint32_t i = 0; i < reprint_prev_len - curr_len; i++) {
+            stdio->putc(stdio, ' ');
+        }
+        stdio->putc(stdio, '\r');
+        stdio->puts(stdio, PROMPT_PREFIX);
+        stdio->puts(stdio, fs_current_path_get());
+        stdio->puts(stdio, PROMPT_POSTFIX);
+        stdio->puts(stdio, buffer);
+    }
+    reprint_prev_len = curr_len;
+}
+
+static void terminal_read_line(char *buffer, uint32_t max_len) {
+    uint32_t buf_idx = 0;
+    buffer[0] = 0;
+    int history_offset = -1;
+    reprint_prev_len = 0;
+
+    while (1) {
+        char input = stdio->getc(stdio);
+
+        //! Escape sequence (e.g. arrow keys)
+        if (input == 27) {
+            char next1 = stdio->getc(stdio);
+            if (next1 == '[') {
+                char next2 = stdio->getc(stdio);
+                //! Up Arrow
+                if (next2 == 'A') {
+                    if (history_count > 0 && history_offset < history_count - 1) {
+                        if (history_offset == -1) {
+                            strncpy(temp_buffer, buffer, max_len - 1);
+                            temp_buffer[max_len - 1] = 0;
+                        }
+                        history_offset++;
+                        int idx = (history_write_idx - 1 - history_offset + TERMINAL_HISTORY_SIZE * 2) % TERMINAL_HISTORY_SIZE;
+                        strncpy(buffer, history[idx], max_len - 1);
+                        buffer[max_len - 1] = 0;
+                        buf_idx = strlen(buffer);
+                        reprint_line(buffer);
+                    }
+                //! Down Arrow
+                } else if (next2 == 'B') {
+                    if (history_offset >= 0) {
+                        history_offset--;
+                        if (history_offset == -1) {
+                            strncpy(buffer, temp_buffer, max_len - 1);
+                            buffer[max_len - 1] = 0;
+                        } else {
+                            int idx = (history_write_idx - 1 - history_offset + TERMINAL_HISTORY_SIZE * 2) % TERMINAL_HISTORY_SIZE;
+                            strncpy(buffer, history[idx], max_len - 1);
+                            buffer[max_len - 1] = 0;
+                        }
+                        buf_idx = strlen(buffer);
+                        reprint_line(buffer);
+                    }
+                }
+            }
+            continue;
+        }
+
+        if (input == '\t') {
+            int has_space = 0;
+            for (uint32_t i = 0; i < buf_idx; i++) {
+                if (buffer[i] == ' ') {
+                    has_space = 1;
+                    break;
+                }
+            }
+            if (has_space) {
+                //! Only autocomplete command name (first word)
+                continue;
+            }
+
+            char prefix[TERMINAL_INPUT_BUFFER_SIZE];
+            strncpy(prefix, buffer, buf_idx);
+            prefix[buf_idx] = 0;
+
+            char candidates[MAX_CANDIDATES][32];
+            int candidate_count = 0;
+
+            // Built-in commands
+            foreach_cmd(cmd) {
+                if (strncmp(cmd->terminal_command_string, prefix, strlen(prefix)) == 0) {
+                    if (candidate_count < MAX_CANDIDATES) {
+                        strncpy(candidates[candidate_count++], cmd->terminal_command_string, 31);
+                    }
+                }
+            }
+
+            // Executables in /bin
+            int bin_fd = fopen("/bin");
+            if (bin_fd > 0) {
+                char dir_buf[VFS_BUF_MAX];
+                int read_ret;
+                while ((read_ret = fread(bin_fd, dir_buf, VFS_BUF_MAX - 1)) > 0) {
+                    uint32_t displacement = 0;
+                    while (read_ret > 0) {
+                        dir_entry *entry = (void *) (dir_buf + displacement);
+                        uint32_t entry_size = sizeof(dir_entry) + strsize(entry->name);
+
+                        if (strncmp(entry->name, prefix, strlen(prefix)) == 0) {
+                            int duplicate = 0;
+                            for (int i = 0; i < candidate_count; i++) {
+                                if (strcmp(candidates[i], entry->name) == 0) {
+                                    duplicate = 1;
+                                    break;
+                                }
+                            }
+                            if (!duplicate && candidate_count < MAX_CANDIDATES) {
+                                strncpy(candidates[candidate_count++], entry->name, 31);
+                            }
+                        }
+                        displacement += entry_size;
+                        read_ret -= entry_size;
+                    }
+                }
+                fclose(bin_fd);
+            }
+
+            if (candidate_count == 1) {
+                strncpy(buffer, candidates[0], max_len - 2);
+                buffer[max_len - 2] = 0;
+                strcat(buffer, " ");
+                buf_idx = strlen(buffer);
+                reprint_line(buffer);
+            } else if (candidate_count > 1) {
+                char lcp[32];
+                strncpy(lcp, candidates[0], 31);
+                lcp[31] = 0;
+                for (int i = 1; i < candidate_count; i++) {
+                    int j = 0;
+                    while (lcp[j] && candidates[i][j] && lcp[j] == candidates[i][j]) {
+                        j++;
+                    }
+                    lcp[j] = 0;
+                }
+                if (strlen(lcp) > strlen(prefix)) {
+                    strncpy(buffer, lcp, max_len - 1);
+                    buffer[max_len - 1] = 0;
+                    buf_idx = strlen(buffer);
+                    reprint_line(buffer);
+                } else {
+                    stdio->puts(stdio, "\r\n");
+                    for (int i = 0; i < candidate_count; i++) {
+                        stdio->puts(stdio, candidates[i]);
+                        stdio->puts(stdio, "  ");
+                    }
+                    stdio->puts(stdio, "\r\n");
+                    reprint_prev_len = 0;
+                    reprint_line(buffer);
+                }
+            }
+            continue;
+        }
+
+        if (input == '\b' || input == 127) {
+            if (buf_idx > 0) {
+                buf_idx--;
+                buffer[buf_idx] = 0;
+                reprint_line(buffer);
+            }
+            continue;
+        }
+
+        if (input == '\r' || input == '\n') {
+            stdio->puts(stdio, "\r\n");
+            break;
+        }
+
+        if (input >= 32 && input < 127) {
+            if (buf_idx < max_len - 1) {
+                buffer[buf_idx++] = input;
+                buffer[buf_idx] = 0;
+                reprint_line(buffer);
+            }
+        }
+    }
+}
+
+static void terminal_loop(void) {
+    stdio->puts(stdio, "\n");
+    char cmd_buffer[TERMINAL_INPUT_BUFFER_SIZE];
+    while (1) {
+        terminal_new_cmd();
+        terminal_read_line(cmd_buffer, TERMINAL_INPUT_BUFFER_SIZE);
+        trim_trailing_spaces(cmd_buffer);
+        if (strlen(cmd_buffer)) {
+            history_add(cmd_buffer);
+            if (terminal_process_command(cmd_buffer)) {
+                LOG_ERR("Invalid command/arguments. "
+                        "Type \"help\" for list of available commands.");
+            }
+        }
+    }
+}
+
+KERNEL_SRV(terminal, terminal_loop, 1024, 1);

@@ -49,6 +49,19 @@ int strcmp(const char *str1, const char *str2) {
     return *(const unsigned char*)str1 - *(const unsigned char*)str2;
 }
 
+char *strncpy(char *dest, const char *src, int n) {
+    char *d = dest;
+    while (n > 0 && *src) {
+        *d++ = *src++;
+        n--;
+    }
+    while (n > 0) {
+        *d++ = '\0';
+        n--;
+    }
+    return dest;
+}
+
 int strlen(const char *str) {
     const char *s;
     for (s = str; *s; ++s);
@@ -75,20 +88,28 @@ int vsnprintf(char *buffer, unsigned int buffer_len,
         if (ch != '%') {
             putc(&pbuffer, ebuffer, ch);
         } else {
-            char zero_pad = 0;
+            int left_align = 0;
+            int zero_pad_flag = 0;
+            int width = 0;
             char *ptr;
             unsigned int len;
 
             ch = *(fmt++);
 
-            if (ch == '0') {
-                ch = *(fmt++);
-                if (ch == '\0') {
-                    goto end;
+            while (1) {
+                if (ch == '-') {
+                    left_align = 1;
+                    ch = *(fmt++);
+                } else if (ch == '0') {
+                    zero_pad_flag = 1;
+                    ch = *(fmt++);
+                } else {
+                    break;
                 }
-                if (ch >= '0' && ch <= '9') {
-                    zero_pad = ch - '0';
-                }
+            }
+
+            while (ch >= '0' && ch <= '9') {
+                width = width * 10 + (ch - '0');
                 ch = *(fmt++);
             }
 
@@ -96,24 +117,98 @@ int vsnprintf(char *buffer, unsigned int buffer_len,
                 case 0:
                     goto end;
                 case 'u':
-                case 'd':
+                case 'd': {
                     len = itoa(va_arg(va, unsigned int), 10, 0, (ch == 'u'),
-                        buf, zero_pad);
+                        buf, zero_pad_flag ? width : 0);
+                    int pad = width - len;
+                    if (pad < 0) pad = 0;
+                    if (!left_align) {
+                        for (int i = 0; i < pad; i++) {
+                            putc(&pbuffer, ebuffer, ' ');
+                        }
+                    }
                     puts(&pbuffer, ebuffer, buf, len);
+                    if (left_align) {
+                        for (int i = 0; i < pad; i++) {
+                            putc(&pbuffer, ebuffer, ' ');
+                        }
+                    }
                     break;
+                }
                 case 'x':
-                case 'X':
+                case 'X': {
                     len = itoa(va_arg(va, unsigned int), 16, (ch == 'X'), 1,
-                        buf, zero_pad);
+                        buf, zero_pad_flag ? width : 0);
+                    int pad = width - len;
+                    if (pad < 0) pad = 0;
+                    if (!left_align) {
+                        for (int i = 0; i < pad; i++) {
+                            putc(&pbuffer, ebuffer, ' ');
+                        }
+                    }
                     puts(&pbuffer, ebuffer, buf, len);
+                    if (left_align) {
+                        for (int i = 0; i < pad; i++) {
+                            putc(&pbuffer, ebuffer, ' ');
+                        }
+                    }
                     break;
-                case 'c' :
-                    putc(&pbuffer, ebuffer, (char)(va_arg(va, int)));
+                }
+                case 'p': {
+                    len = itoa(va_arg(va, unsigned int), 16, 0, 1,
+                        buf, 8);
+                    int total_len = len + 2;
+                    int pad = width - total_len;
+                    if (pad < 0) pad = 0;
+                    if (!left_align) {
+                        for (int i = 0; i < pad; i++) {
+                            putc(&pbuffer, ebuffer, ' ');
+                        }
+                    }
+                    puts(&pbuffer, ebuffer, "0x", 2);
+                    puts(&pbuffer, ebuffer, buf, len);
+                    if (left_align) {
+                        for (int i = 0; i < pad; i++) {
+                            putc(&pbuffer, ebuffer, ' ');
+                        }
+                    }
                     break;
-                case 's' :
+                }
+                case 'c' : {
+                    char c_val = (char)(va_arg(va, int));
+                    int pad = width - 1;
+                    if (pad < 0) pad = 0;
+                    if (!left_align) {
+                        for (int i = 0; i < pad; i++) {
+                            putc(&pbuffer, ebuffer, ' ');
+                        }
+                    }
+                    putc(&pbuffer, ebuffer, c_val);
+                    if (left_align) {
+                        for (int i = 0; i < pad; i++) {
+                            putc(&pbuffer, ebuffer, ' ');
+                        }
+                    }
+                    break;
+                }
+                case 's' : {
                     ptr = va_arg(va, char*);
-                    puts(&pbuffer, ebuffer, ptr, strlen(ptr));
+                    int s_len = strlen(ptr);
+                    int pad = width - s_len;
+                    if (pad < 0) pad = 0;
+                    if (!left_align) {
+                        for (int i = 0; i < pad; i++) {
+                            putc(&pbuffer, ebuffer, ' ');
+                        }
+                    }
+                    puts(&pbuffer, ebuffer, ptr, s_len);
+                    if (left_align) {
+                        for (int i = 0; i < pad; i++) {
+                            putc(&pbuffer, ebuffer, ' ');
+                        }
+                    }
                     break;
+                }
                 default:
                     putc(&pbuffer, ebuffer, ch);
                     break;
@@ -154,20 +249,28 @@ void vfprintf(usart io, const char *fmt, va_list va) {
         if (ch != '%') {
             stdio_iface->putc(stdio_iface, ch);
         } else {
-            char zero_pad = 0;
+            int left_align = 0;
+            int zero_pad_flag = 0;
+            int width = 0;
             char *ptr = NULL;
             unsigned int len = 0;
 
             ch = *(fmt++);
 
-            if (ch == '0') {
-                ch = *(fmt++);
-                if (ch == '\0') {
-                    return;
+            while (1) {
+                if (ch == '-') {
+                    left_align = 1;
+                    ch = *(fmt++);
+                } else if (ch == '0') {
+                    zero_pad_flag = 1;
+                    ch = *(fmt++);
+                } else {
+                    break;
                 }
-                if (ch >= '0' && ch <= '9') {
-                    zero_pad = ch - '0';
-                }
+            }
+
+            while (ch >= '0' && ch <= '9') {
+                width = width * 10 + (ch - '0');
                 ch = *(fmt++);
             }
 
@@ -175,42 +278,98 @@ void vfprintf(usart io, const char *fmt, va_list va) {
                 case 0:
                     return;
                 case 'u':
-                case 'd':
+                case 'd': {
                     len = itoa(va_arg(va, unsigned int), 10, 0, (ch == 'u'),
-                        buf, zero_pad);
+                        buf, zero_pad_flag ? width : 0);
+                    int pad = width - len;
+                    if (pad < 0) pad = 0;
+                    if (!left_align) {
+                        for (int i = 0; i < pad; i++) {
+                            stdio_iface->putc(stdio_iface, ' ');
+                        }
+                    }
                     stdio_iface->nputs(stdio_iface, buf, len);
+                    if (left_align) {
+                        for (int i = 0; i < pad; i++) {
+                            stdio_iface->putc(stdio_iface, ' ');
+                        }
+                    }
                     break;
+                }
                 case 'x':
-                case 'X':
+                case 'X': {
                     len = itoa(va_arg(va, unsigned int), 16, (ch == 'X'), 1,
-                        buf, zero_pad);
+                        buf, zero_pad_flag ? width : 0);
+                    int pad = width - len;
+                    if (pad < 0) pad = 0;
+                    if (!left_align) {
+                        for (int i = 0; i < pad; i++) {
+                            stdio_iface->putc(stdio_iface, ' ');
+                        }
+                    }
                     stdio_iface->nputs(stdio_iface, buf, len);
+                    if (left_align) {
+                        for (int i = 0; i < pad; i++) {
+                            stdio_iface->putc(stdio_iface, ' ');
+                        }
+                    }
                     break;
-                case 'p':
-                    stdio_iface->nputs(stdio_iface, "0x", 2);
+                }
+                case 'p': {
                     len = itoa(va_arg(va, unsigned int), 16, 0, 1,
                         buf, 8);
+                    int total_len = len + 2;
+                    int pad = width - total_len;
+                    if (pad < 0) pad = 0;
+                    if (!left_align) {
+                        for (int i = 0; i < pad; i++) {
+                            stdio_iface->putc(stdio_iface, ' ');
+                        }
+                    }
+                    stdio_iface->nputs(stdio_iface, "0x", 2);
                     stdio_iface->nputs(stdio_iface, buf, len);
+                    if (left_align) {
+                        for (int i = 0; i < pad; i++) {
+                            stdio_iface->putc(stdio_iface, ' ');
+                        }
+                    }
                     break;
-                case 'c' :
-                    stdio_iface->putc(stdio_iface, (char)(va_arg(va, int)));
+                }
+                case 'c' : {
+                    char c_val = (char)(va_arg(va, int));
+                    int pad = width - 1;
+                    if (pad < 0) pad = 0;
+                    if (!left_align) {
+                        for (int i = 0; i < pad; i++) {
+                            stdio_iface->putc(stdio_iface, ' ');
+                        }
+                    }
+                    stdio_iface->putc(stdio_iface, c_val);
+                    if (left_align) {
+                        for (int i = 0; i < pad; i++) {
+                            stdio_iface->putc(stdio_iface, ' ');
+                        }
+                    }
                     break;
-                case 's' :
+                }
+                case 's' : {
                     ptr = va_arg(va, char*);
-
-                    len = strlen(ptr);
-                    if (len < zero_pad) {
-                        zero_pad = zero_pad - len;
-                    } else if (zero_pad) {
-                        len = zero_pad;
-                        zero_pad = 0;
+                    int s_len = strlen(ptr);
+                    int pad = width - s_len;
+                    if (pad < 0) pad = 0;
+                    if (!left_align) {
+                        for (int i = 0; i < pad; i++) {
+                            stdio_iface->putc(stdio_iface, ' ');
+                        }
                     }
-
-                    stdio_iface->nputs(stdio_iface, ptr, len);
-                    for (int i = 0; i < zero_pad; ++i) {
-                        stdio_iface->putc(stdio_iface, ' ');
+                    stdio_iface->nputs(stdio_iface, ptr, s_len);
+                    if (left_align) {
+                        for (int i = 0; i < pad; i++) {
+                            stdio_iface->putc(stdio_iface, ' ');
+                        }
                     }
                     break;
+                }
                 default:
                     stdio_iface->putc(stdio_iface, ch);
                     break;

@@ -17,4 +17,4 @@ static int log_cmd_handler(list_ifc *args) {
     return 0;
 }
 
-TERMINAL_CMD(log, log_cmd_handler);
+TERMINAL_CMD(log, log_cmd_handler, "Manage log levels");

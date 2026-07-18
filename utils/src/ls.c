@@ -86,5 +86,5 @@ int ls_cmd_handler(list_ifc *args) {
 }
 
 #if KERNEL
-TERMINAL_CMD(ls, ls_cmd_handler);
+TERMINAL_CMD(ls, ls_cmd_handler, "List directory contents");
 #endif

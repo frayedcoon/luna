@@ -14,5 +14,5 @@ int pwd_cmd_handler(list_ifc *args) {
 }
 
 #if KERNEL
-TERMINAL_CMD(pwd, pwd_cmd_handler);
+TERMINAL_CMD(pwd, pwd_cmd_handler, "Print current working directory");
 #endif

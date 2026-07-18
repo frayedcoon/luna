@@ -36,4 +36,4 @@ static int cd_cmd_handler(list_ifc *args) {
     return 0;
 }
 
-TERMINAL_CMD(cd, cd_cmd_handler);
+TERMINAL_CMD(cd, cd_cmd_handler, "Change current directory");

@@ -61,5 +61,5 @@ int led_cmd_handler(list_ifc *args) {
 }
 
 #if KERNEL
-TERMINAL_CMD(led, led_cmd_handler);
+TERMINAL_CMD(led, led_cmd_handler, "Control system LEDs");
 #endif

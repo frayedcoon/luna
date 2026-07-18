@@ -18,12 +18,17 @@ typedef const struct terminal_command_context_t {
      * command string to execute function
      */
     const char *terminal_command_string;
+    /**
+     * command description
+     */
+    const char *terminal_command_description;
 } terminal_command_context;
 
-#define TERMINAL_CMD(_name, _handler) \
+#define TERMINAL_CMD(_name, _handler, _desc) \
 static terminal_command_context cmd_##_name __attribute__((used,section(".terminal.command."#_name))) = {\
     .terminal_command_string = #_name,\
     .terminal_cmd_handler = _handler,\
+    .terminal_command_description = _desc,\
 }
 
 /**

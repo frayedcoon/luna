@@ -15,5 +15,5 @@ int echo_cmd_handler(list_ifc *args) {
 }
 
 #if KERNEL
-TERMINAL_CMD(echo, echo_cmd_handler);
+TERMINAL_CMD(echo, echo_cmd_handler, "Print arguments to stdout");
 #endif

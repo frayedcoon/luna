@@ -50,7 +50,9 @@ OC_FLAGS                := $(addprefix '--keep-section=.', $(KEEP_SECTIONS))
 
 LD_SCRIPT               := $(SCRIPT_DIR)/ld/$(TARGET).ld
 
-KERNEL_CC_FLAGS         := -ffixed-r9 -ffixed-r8 -DKERNEL=1
+TERMINAL_HISTORY_SIZE   ?= 10
+
+KERNEL_CC_FLAGS         := -ffixed-r9 -ffixed-r8 -DKERNEL=1 -DTERMINAL_HISTORY_SIZE=$(TERMINAL_HISTORY_SIZE)
 
 CC_FLAGS                := -mcpu=cortex-$(CORE) -mthumb -g -ffreestanding \
                            -std=c23 -fomit-frame-pointer -Werror -fno-plt -mlong-calls \

@@ -29,6 +29,7 @@ int strncmp(const char *str1, const char *str2, int n);
  * @return     result of comparison
  */
 int strcmp(const char *str1, const char *str2);
+char *strncpy(char *dest, const char *src, int n);
 
 /**
  * @brief      get length of string

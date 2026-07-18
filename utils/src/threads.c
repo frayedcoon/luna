@@ -50,4 +50,4 @@ static int threads_cmd_handler(list_ifc *args) {
     return -1;
 }
 
-TERMINAL_CMD(threads, threads_cmd_handler);
+TERMINAL_CMD(threads, threads_cmd_handler, "List all running threads");

@@ -17,6 +17,6 @@ int mkdir_cmd_handler(list_ifc *args) {
 }
 
 #if KERNEL
-TERMINAL_CMD(mkdir, mkdir_cmd_handler);
+TERMINAL_CMD(mkdir, mkdir_cmd_handler, "Create directory");
 #endif
 
