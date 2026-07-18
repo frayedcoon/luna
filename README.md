@@ -1,6 +1,8 @@
 # 🌙 Luna Kernel
 
-`luna` is a lightweight, experimental kernel written in C for ARM Cortex-M microcontrollers. Designed primarily for self-education and exploration, it features a custom VFS, dynamic linking, and driver support for various STM32 boards.
+> *"The night will last forever..."*
+>
+> `luna` is a lightweight, experimental real-time kernel written in C for ARM Cortex-M microcontrollers. Named after the Princess of the Night, it is engineered to bring order, safety, and harmony to the quiet shadows of resource-constrained embedded systems, ensuring your threads and memory flow as seamlessly as dreams.
 
 ---
 
@@ -11,8 +13,7 @@
 - **Filesystem:** VFS service with `ext2` filesystem driver support over SDSPI.
 - **Interactive Shell:** Debug terminal supporting command history, autocomplete, help descriptions, and custom formatted print outputs.
 - **Peripherals & Drivers:**
-  - Dynamic I2C recovery (with SWRST and manual SCL pin-toggling)
-  - Sensor drivers: `MPU6050` (accelerometer/gyroscope), `BMP280` (pressure/temperature), `DHT`
+  - Sensor drivers: `MPU6050` (accelerometer/gyroscope), `BMP280` (pressure/temperature), `DHT` (temperature and humidity sensor)
   - Display drivers: `PCD8544` (Nokia 5110 LCD)
 
 ---
@@ -55,6 +56,25 @@ make TARGET=nucleo-stm32f401RE
 
 > [!NOTE]
 > When building for a non-default target board, you must specify the `TARGET` variable with each `make` invocation unless configured in `local.mk`.
+
+---
+
+## 💾 RootFS Generation & Uploading
+
+Luna supports an `ext2`-based root file system containing target executable binaries (`/bin`) and shared libraries (`/lib`).
+
+### 1. Generate the RootFS Image
+To compile the user utilities, shared objects, and build the MBR-partitioned SD card image (`build/fs_luna.img`), run:
+```bash
+make image
+```
+
+### 2. Upload the Image to an SD Card
+To flash the compiled rootfs image onto an SD card or block device, use the provided helper script:
+```bash
+./scripts/make/load_image.sh /dev/sdX
+```
+*(Replace `/dev/sdX` with your target SD card reader device, e.g., `/dev/sdb`)*
 
 ---
 
