@@ -33,7 +33,14 @@ LIB_DIR                  := rootfs/lib
 
 ROOTFS                   := $(BUILD_DIR)/fs_$(PROJECT).img
 
-include $(TARGET_DIR)/target.mk
+-include $(TARGET_DIR)/target.mk
+
+ifneq ($(wildcard local.mk),)
+ifeq ($(wildcard $(TARGET_DIR)/target.mk),)
+$(error Target configuration for '$(TARGET)' not found)
+endif
+endif
+
 include $(SCRIPT_DIR)/make/common.mk
 
 LIB_FLAGS               := $(foreach lib, $(LIBS),$(patsubst lib%.so,-l%,$(notdir $(lib))))

@@ -1,5 +1,8 @@
-include local.mk
+-include local.mk
 include scripts/make/init.mk
+
+local.mk:
+	cp local.mk.default local.mk
 
 .DEFAULT_GOAL := all
 
