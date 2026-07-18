@@ -13,6 +13,10 @@
 #define HAS_SPI3
 #define HAS_SPI4
 
+#define HAS_I2C1
+#define HAS_I2C2
+#define HAS_I2C3
+
 #define HAS_TIM1
 #define HAS_TIM2
 #define HAS_TIM3
@@ -44,8 +48,21 @@
 #define LED_GPIO_PIN      5
 
 #define DHT_GPIO_PORT     GPIOB
-#define DHT_GPIO_PIN      4
+#define DHT_GPIO_PIN      10
 #define DHT_TIMER         TIM1
+
+#define MPU6050_I2C       I2C1
+#define MPU6050_I2C_PORT  GPIOB
+#define MPU6050_SCL_PIN   8
+#define MPU6050_SDA_PIN   9
+#define MPU6050_ADDRESS   0x68
+
+#define BMP280_SPI        SPI1
+#define BMP280_PORT       GPIOB
+#define BMP280_CS_PIN     0
+#define BMP280_SCK_PIN     3
+#define BMP280_MISO_PIN    4
+#define BMP280_MOSI_PIN    5
 
 #define STDIO USART2
 

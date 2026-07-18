@@ -79,7 +79,7 @@ static void gpio_init_pin(struct gpio_iface_t *iface, uint32_t pin,
             ctx->regs->afrl &= ~(0xf << (pin * 4));
             ctx->regs->afrl |= (af << (pin * 4));
         } else {
-            ctx->regs->afrh &= ~(0xf << (pin * 4));
+            ctx->regs->afrh &= ~(0xf << ((pin - 8) * 4));
             ctx->regs->afrh |= (af << ((pin - 8) * 4));
         }
     }
