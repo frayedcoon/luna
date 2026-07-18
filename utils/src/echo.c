@@ -1,9 +1,9 @@
 #include "app/terminal.h"
 #include "lib/string.h"
 
-static int echo_cmd_handler(list_ifc *args) {
-    int size = args->size(args);
-    if (size != 2) {
+int echo_cmd_handler(list_ifc *args) {
+    int sz = args->size(args);
+    if (sz != 2) {
         return -1;
     }
 
@@ -14,4 +14,6 @@ static int echo_cmd_handler(list_ifc *args) {
     return 0;
 }
 
+#if KERNEL
 TERMINAL_CMD(echo, echo_cmd_handler);
+#endif

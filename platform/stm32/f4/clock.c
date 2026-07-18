@@ -42,7 +42,7 @@ void clock_init(void) {
     while (!(RCC_CR & BIT(1)));
 
     //! turn off PLL
-    RCC_CR &= ~(BIT24);
+    RCC_CR &= ~(BIT(24));
 
     //! PLL prescalers
     uint32_t pll_value = PLLM | (PLLN << 6) | (PLLP << 16) | (PLLQ << 24);

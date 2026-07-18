@@ -1,7 +1,7 @@
 #include "fs/fs.h"
 #include "lib/string.h"
 #include "lib/parser.h"
-#include "kernel/syscall.h"
+#include "kernel/memory.h"
 
 #define DEFAULT_PATH "/"
 
@@ -18,7 +18,7 @@ const char *fs_current_path_get(void) {
 
 void fs_current_path_set(const char *path) {
     if (curr_path) {
-        free((void *) curr_path);
+        cell_free((void *) curr_path);
     }
     curr_path = strdup(path);
     ASSERT(curr_path);
@@ -38,7 +38,7 @@ void normalize_path(char *path) {
                 if (!memcmp(str, ".", 2)) {
                     const list_node *tmp = entry;
                     entry = entry->nxt;
-                    entries->delete(entries, tmp, free);
+                    entries->delete(entries, tmp, cell_free);
                     continue;
                 }
 
@@ -46,9 +46,9 @@ void normalize_path(char *path) {
                     const list_node *tmp = entry;
                     const list_node *prv = entry->prv;
                     entry = entry->nxt;
-                    entries->delete(entries, tmp, free);
+                    entries->delete(entries, tmp, cell_free);
                     if (prv) {
-                        entries->delete(entries, prv, free);
+                        entries->delete(entries, prv, cell_free);
                     }
                     continue;
                 }
@@ -67,7 +67,7 @@ void normalize_path(char *path) {
                 entry = entry->nxt;
             }
 
-            entries->destroy(entries, free);
+            entries->destroy(entries, cell_free);
         }
     }
 }

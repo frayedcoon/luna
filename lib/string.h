@@ -63,7 +63,7 @@ int strnlen(const char *str, uint32_t size);
 int snprintf(char *buffer, unsigned int buffer_len, const char *fmt, ...);
 int vsnprintf(char *buffer, unsigned int buffer_len,
     const char *fmt, va_list va);
-void vfprintf(usart stdio, const char *fmt, va_list va);
+void vfprintf(usart io, const char *fmt, va_list va);
 
 /**
  * @brief      convert integer to string
@@ -161,5 +161,7 @@ char *strrchr(const char *s, char c);
 char *strchr(const char *s, char c);
 
 void *memchr(const void *s, int c, int n);
+
+void hexdump(const void *buf, unsigned int len, unsigned int line_size);
 
 #endif

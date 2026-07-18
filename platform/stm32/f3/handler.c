@@ -1,4 +1,7 @@
 #include "kernel/thread.h"
+#include "platform/usart.h"
+
+extern void sv_schedule_routine(void*);
 
 void usart2_handler(void) {
     extern usart_iface *usart_iface_2;

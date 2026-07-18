@@ -39,7 +39,7 @@
 #define SYSCFG_BASE                         0x40010000
 
 //! APB1 Peripherals
-#define I2C3                                0x40007800
+#define I2C3_BASE                           0x40007800
 #define DAC1_BASE                           0x40007400
 #define PWR_BASE                            0x40007000
 #define BXCAN_BASE                          0x40006400

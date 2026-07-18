@@ -2,7 +2,7 @@
 #include "arch/core.h"
 #include "arch/nvic.h"
 #include "kernel/memory.h"
-#include "kernel/syscall.h"
+#include "kernel/thread.h"
 
 typedef struct usart_regs_t {
     uint32_t sr;
@@ -293,7 +293,9 @@ static char *usart_buffer_drain(usart_iface *iface) {
     usart_ctx *ctx = (usart_ctx*) iface;
 
     while (!ctx->buffer_locked) {
-        wait(iface);
+        extern void sv_schedule_routine(void*);
+        thread_suspend(thread_get(NULL), iface);
+        sv_schedule_routine(NULL);
     }
 
     //! set null string terminator
@@ -381,27 +383,27 @@ static usart_iface *usart_iface_create(usart usart_base) {
     switch (usart_base) {
 #ifdef HAS_USART1
         case USART1:
-            RCC_APB2ENR |= BIT14;
+            RCC_APB2ENR |= BIT(14);
             break;
 #endif
 #ifdef HAS_USART2
         case USART2:
-            RCC_APB1ENR |= BIT17;
+            RCC_APB1ENR |= BIT(17);
             break;
 #endif
 #ifdef HAS_USART3
         case USART3:
-            RCC_APB1ENR |= BIT18;
+            RCC_APB1ENR |= BIT(18);
             break;
 #endif
 #ifdef HAS_USART4
         case USART4:
-            RCC_APB1ENR |= BIT19;
+            RCC_APB1ENR |= BIT(19);
             break;
 #endif
 #ifdef HAS_USART5
         case USART5:
-            RCC_APB1ENR |= BIT20;
+            RCC_APB1ENR |= BIT(20);
             break;
 #endif
         default:

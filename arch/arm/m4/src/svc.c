@@ -5,6 +5,7 @@
 #include "kernel/pipe.h"
 #include "kernel/memory.h"
 #include "kernel/socket.h"
+#include "kernel/thread.h"
 
 extern core_context  *core_context_cur;
 extern core_context  *core_context_new;
@@ -17,6 +18,32 @@ extern core_context   dummy_core_context;
 volatile int context_switch_scheduled = 0;
 
 /**
+ * @brief      schedule and switch new context (if needed)
+ *
+ * @param[in]  arg         not used
+ */
+void sv_schedule_routine(void *arg) {
+    (void) arg;
+    core_context *old_ctx = NULL;
+    core_context *new_ctx = NULL;
+
+    if (!scheduler) {
+        return;
+    }
+
+    if (!context_switch_scheduled) {
+        context_switch_scheduled = 1;
+
+        scheduler->schedule(&old_ctx, &new_ctx);
+
+        core_context_cur = old_ctx ? old_ctx : &dummy_core_context;
+        core_context_new = new_ctx ? new_ctx : &idler_core_context;
+
+        pend_sv_call();
+    }
+}
+
+/**
  * @brief      switch to user mode
  */
 static
@@ -27,9 +54,9 @@ void sv_user_mode(void *arg) {
         //! update PSP from current user thread's SP
         "msr      psp, r0                    \n\t"
         //! can't update CONTROL register directly: using intermedite register
-        "mov      r0, $0x03                  \n\t"
+        "mov      r0, $0x02                  \n\t"
         //! CONTROL BITS:
-        //! BIT_0 -> on  :  unprivileged mode
+        //! BIT_0 -> off :  privileged mode
         //! BIT_1 -> on  :  pusing PSP
         //! BIT_2 -> off :  not using FPU context
         "msr      control, r0                \n\t"
@@ -58,26 +85,16 @@ void sv_memory(void *arg) {
     }
 }
 
-/**
- * @brief      schedule and switch new context (if needed)
- *
- * @param[in]  arg         not used
- */
-void sv_schedule_routine(void *arg) {
-    (void) arg;
-    core_context *old_ctx = NULL;
-    core_context *new_ctx = NULL;
-
-    if (!context_switch_scheduled) {
-        context_switch_scheduled = 1;
-
-        scheduler->schedule(&old_ctx, &new_ctx);
-
-        core_context_cur = old_ctx ? old_ctx : &dummy_core_context;
-        core_context_new = new_ctx ? new_ctx : &idler_core_context;
-
-        pend_sv_call();
+static
+void sv_sleep(void *arg) {
+    thread_sleep_request *req = (thread_sleep_request *) arg;
+    if (!req) {
+        return;
     }
+
+    thread_delay(req->msec);
+
+    sv_schedule_routine(NULL);
 }
 
 static
@@ -103,7 +120,7 @@ void sv_thread_get(void *arg) {
         return;
     }
 
-    req->thread = thread_get(arg);
+    req->thread = thread_get(req->name);
 }
 
 static
@@ -275,10 +292,35 @@ void sv_signal(void *arg) {
     }
 }
 
+static
+void sv_stdio(void *arg) {
+    static const void *stdio = NULL;
+    ptr_request *req = (ptr_request*) arg;
+    if (req) {
+        if (req->ptr) {
+            stdio = req->ptr;
+        } else {
+            req->ptr = stdio;
+        }
+    }
+}
+
+static
+void sv_dbg_level(void *arg) {
+    extern int kernel_log_level;
+    dbg_level_request *req = (dbg_level_request*) arg;
+    if (req) {
+        if (req->level >= 0) {
+            kernel_log_level = req->level;
+        }
+        req->result = kernel_log_level;
+    }
+}
+
 void (*svc_handlers[])(void*) = {
     sv_user_mode,
     sv_memory,
-    sv_schedule_routine,
+    sv_sleep,
     sv_thread_create,
     sv_thread_get,
     sv_thread_destroy,
@@ -295,6 +337,8 @@ void (*svc_handlers[])(void*) = {
     sv_sock_select,
     sv_wait,
     sv_signal,
+    sv_stdio,
+    sv_dbg_level,
 };
 
 void sv_call_handler(uint32_t svc_code, void *svc_arg) {
@@ -303,15 +347,6 @@ void sv_call_handler(uint32_t svc_code, void *svc_arg) {
     }
 }
 
-void sv_call(sv_code svc_number, void *arg) {
-    register uint32_t svc_ret  asm ("r0") = (uint32_t) svc_number;
-    register void *svc_arg  asm ("r1") = arg;
-    asm volatile (
-        "svc 0                               \n\t"
-        : [svc] "=r" (svc_ret), [sva] "=r" (svc_arg)
-    );
-}
-
 void pend_sv_call(void) {
-    ICSR |= BIT28;
+    ICSR |= BIT(28);
 }

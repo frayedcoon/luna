@@ -6,6 +6,12 @@ MEMORY
 
 STACK_END = 0x20017000;
 
+PHDRS
+{
+    code         PT_LOAD;
+    data         PT_LOAD;
+}
+
 SECTIONS
 {
     . = ORIGIN(flash);
@@ -13,13 +19,41 @@ SECTIONS
         *(.vectors);
         . = ALIGN(1024);
         *(.text);
-        *(.text*)
+        *(.text*);
         . = ALIGN(4);
         *(.rodata);
-        *(.rodata*)
+        *(.rodata*);
         . = ALIGN(4);
         INCLUDE scripts/ld/section_common.ld
-    } > flash
+    } > flash : code
+
+    .plt : ALIGN(4) {
+        PLT_START = .;
+        *(.plt)
+        . = ALIGN(4);
+        PLT_END = .;
+    } > flash : code
+
+    .dynsym : ALIGN(4) {
+        DYNSYM_START = .;
+        *(.dynsym)
+        . = ALIGN(4);
+        DYNSYM_END = .;
+    } > flash : code
+
+    .rel.plt : ALIGN(4) {
+        REL_PLT_START = .;
+        *(.rel.plt)
+        . = ALIGN(4);
+        REL_PLT_END = .;
+    } > flash : code
+
+    .dynstr : ALIGN(4) {
+        DYNSTR_START = .;
+        *(.dynstr)
+        . = ALIGN(4);
+        DYNSTR_END = .;
+    } > flash : code
 
     INIT_DATA_VALUES = LOADADDR(.data);
 
@@ -27,10 +61,23 @@ SECTIONS
         INIT_DATA_START = .;
         *(.data);
         *(.data*);
-        INIT_DATA_END = .;
-    } > ram AT > flash
+        . = ALIGN(4);
+    } > ram AT > flash : data
 
-    . = ALIGN(4);
+    .got : ALIGN(4) {
+        GOT_START = .;
+        *(.got)
+        . = ALIGN(4);
+        GOT_END = .;
+    } > ram AT > flash : data
+
+    .got.plt : ALIGN(4) {
+        GOT_PLT_START = .;
+        *(.got.plt)
+        . = ALIGN(4);
+        GOT_PLT_END = .;
+        INIT_DATA_END = .;
+    } > ram AT > flash : data
 
     .bss : {
         BSS_START = .;
@@ -38,11 +85,11 @@ SECTIONS
         *(.bss*);
         . = ALIGN(4);
         BSS_END = .;
-    } > ram
+    } > ram : data
 
     .heap_stack : {
     . = ALIGN(4);
     HEAP_START = .;
     . = ALIGN(4);
-    } > ram
+    } > ram : data
 }

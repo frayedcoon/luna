@@ -11,7 +11,7 @@
 
 #define SENSOR_NAME_DHT "dht"
 
-static int sensor_cmd_handler(list_ifc *args) {
+int sensor_cmd_handler(list_ifc *args) {
     if (args->size(args) > 3) {
         return -1;
     }
@@ -74,4 +74,6 @@ static int sensor_cmd_handler(list_ifc *args) {
     return -1;
 }
 
+#if KERNEL
 TERMINAL_CMD(sensor, sensor_cmd_handler);
+#endif

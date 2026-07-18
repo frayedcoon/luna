@@ -78,7 +78,7 @@ static void gpio_init_pin(struct gpio_iface_t *iface, uint32_t pin,
             *(ctx->register_base + OFFSET_AFRL) &= ~(0xf << (pin * 4));
             *(ctx->register_base + OFFSET_AFRL) |= (af << (pin * 4));
         } else {
-            *(ctx->register_base + OFFSET_AFRH) &= ~(0xf << (pin * 4));
+            *(ctx->register_base + OFFSET_AFRH) &= ~(0xf << ((pin - 8) * 4));
             *(ctx->register_base + OFFSET_AFRH) |= (af << ((pin - 8) * 4));
         }
     }
@@ -181,42 +181,42 @@ static gpio_iface *gpio_iface_create(gpio_port port) {
     switch (port) {
 #ifdef HAS_GPIO_A
         case GPIOA:
-            RCC_AHBENR |= BIT17;
+            RCC_AHBENR |= BIT(17);
             break;
 #endif
 #ifdef HAS_GPIO_B
         case GPIOB:
-            RCC_AHBENR |= BIT18;
+            RCC_AHBENR |= BIT(18);
             break;
 #endif
 #ifdef HAS_GPIO_C
         case GPIOC:
-            RCC_AHBENR |= BIT19;
+            RCC_AHBENR |= BIT(19);
             break;
 #endif
 #ifdef HAS_GPIO_D
         case GPIOD:
-            RCC_AHBENR |= BIT20;
+            RCC_AHBENR |= BIT(20);
             break;
 #endif
 #ifdef HAS_GPIO_E
         case GPIOE:
-            RCC_AHBENR |= BIT21;
+            RCC_AHBENR |= BIT(21);
             break;
 #endif
 #ifdef HAS_GPIO_F
         case GPIOF:
-            RCC_AHBENR |= BIT22;
+            RCC_AHBENR |= BIT(22);
             break;
 #endif
 #ifdef HAS_GPIO_G
         case GPIOG:
-            RCC_AHBENR |= BIT23;
+            RCC_AHBENR |= BIT(23);
             break;
 #endif
 #ifdef HAS_GPIO_H
         case GPIOH:
-            RCC_AHBENR |= BIT16;
+            RCC_AHBENR |= BIT(16);
             break;
 #endif
         default:

@@ -3,12 +3,7 @@
 #include "arch/svc.h"
 #include "arch/context.h"
 
-#include "platform/usart.h"
-
-#include "kernel/ted.h"
-
-#include "lib/string.h"
-
+#include "kernel/kprintf.h"
 #include "kernel/thread.h"
 
 volatile int32_t     systick_msec = 0;
@@ -22,24 +17,62 @@ extern int context_switch_scheduled;
 
 __attribute__((used))
 static void print_fault(uint32_t * stack, uint32_t exc) {
-    printf("CPU Hard Fault.\n");
-    printf("EXC_RETURN     : 0x%08x\n", exc);
-    printf("SCB->HFSR      : 0x%08x\n", HFSR);
-    printf("SCB->CFSR      : 0x%08x\n", CFSR);
-    printf("Register Dump  :\n");
-    printf("r0  = 0x%08x\n", stack[0]);
-    printf("r1  = 0x%08x\n", stack[1]);
-    printf("r2  = 0x%08x\n", stack[2]);
-    printf("r3  = 0x%08x\n", stack[3]);
-    printf("r12 = 0x%08x\n", stack[4]);
-    printf("lr  = 0x%08x\n", stack[5]);
-    printf("pc  = 0x%08x\n", stack[6]);
-    printf("psr = 0x%08x\n", stack[7]);
+    uint32_t hfsr = HFSR;
+    uint32_t cfsr = CFSR;
+
+    kprintf("CPU Hard Fault.\n");
+    kprintf("EXC_RETURN     : 0x%08x\n", exc);
+    kprintf("SCB->HFSR      : 0x%08x\n", hfsr);
+    kprintf("SCB->CFSR      : 0x%08x\n", cfsr);
+
+    if (cfsr & 0xFFFF0000) {
+        kprintf("  [Usage Fault]:");
+        if (cfsr & (1 << 25)) kprintf(" DIVBYZERO");
+        if (cfsr & (1 << 24)) kprintf(" UNALIGNED");
+        if (cfsr & (1 << 19)) kprintf(" NOCP");
+        if (cfsr & (1 << 18)) kprintf(" INVPC");
+        if (cfsr & (1 << 17)) kprintf(" INVSTATE");
+        if (cfsr & (1 << 16)) kprintf(" UNDEFINSTR");
+        kprintf("\n");
+    }
+    if (cfsr & 0x0000FF00) {
+        kprintf("  [Bus Fault]:");
+        if (cfsr & (1 << 15)) {
+            kprintf(" BFAR_VALID (Addr: 0x%08x)", BFAR);
+        }
+        if (cfsr & (1 << 12)) kprintf(" LSPERR");
+        if (cfsr & (1 << 11)) kprintf(" STKERR");
+        if (cfsr & (1 << 10)) kprintf(" UNSTKERR");
+        if (cfsr & (1 << 9))  kprintf(" IMPRECISERR");
+        if (cfsr & (1 << 8))  kprintf(" PRECISERR");
+        kprintf("\n");
+    }
+    if (cfsr & 0x000000FF) {
+        kprintf("  [MemManage Fault]:");
+        if (cfsr & (1 << 7)) {
+            kprintf(" MMFAR_VALID (Addr: 0x%08x)", MMFAR);
+        }
+        if (cfsr & (1 << 4)) kprintf(" MSTKERR");
+        if (cfsr & (1 << 3)) kprintf(" MUNSTKERR");
+        if (cfsr & (1 << 1)) kprintf(" DACCVIOL");
+        if (cfsr & (1 << 0)) kprintf(" IACCVIOL");
+        kprintf("\n");
+    }
+
+    kprintf("Register Dump  :\n");
+    kprintf("r0  = 0x%08x\n", stack[0]);
+    kprintf("r1  = 0x%08x\n", stack[1]);
+    kprintf("r2  = 0x%08x\n", stack[2]);
+    kprintf("r3  = 0x%08x\n", stack[3]);
+    kprintf("r12 = 0x%08x\n", stack[4]);
+    kprintf("lr  = 0x%08x\n", stack[5]);
+    kprintf("pc  = 0x%08x\n", stack[6]);
+    kprintf("psr = 0x%08x\n", stack[7]);
 
     foreach_srv(srv) {
         uint8_t flags = srv->data->state.flags;
 
-        printf("%c|%c|%c|%c|0x%x/0x%x|%s\n",
+        kprintf("%c|%c|%c|%c|0x%04x/0x%04x|%s\n",
             (flags & THREAD_RUNNING) ? 'R' : '.',
             (flags & THREAD_ACTIVE) ? 'A' : '.',
             (flags & THREAD_ALIVE) ? 'L' : '.',
@@ -58,7 +91,7 @@ static void print_fault(uint32_t * stack, uint32_t exc) {
 
         uint8_t flags = thread->data->state.flags;
 
-        printf("%c|%c|%c|%c|0x%x/0x%x|%s\n",
+        kprintf("%c|%c|%c|%c|0x%x/0x%x|%s\n",
             (flags & THREAD_RUNNING) ? 'R' : '.',
             (flags & THREAD_ACTIVE) ? 'A' : '.',
             (flags & THREAD_ALIVE) ? 'L' : '.',
@@ -120,7 +153,7 @@ void pend_sv_handler(void) {
 
 
 void default_handler(void) {
-    printf("unhandled interrupt!!!");
+    kprintf("unhandled interrupt!!!");
     while (1);
 }
 

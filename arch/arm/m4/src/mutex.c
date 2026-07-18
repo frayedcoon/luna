@@ -1,4 +1,5 @@
 #include "arch/mutex.h"
+#include "common/def.h"
 
 __attribute__((naked))
 void arch_mutex_lock(const void *mutex_handle, mutex_hook wait, const void *mutex_var) {

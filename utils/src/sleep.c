@@ -1,8 +1,14 @@
 #include "app/terminal.h"
-#include "kernel/syscall.h"
 #include "lib/string.h"
 
-static int sleep_cmd_handler(list_ifc *args) {
+#if KERNEL
+#include "kernel/thread.h"
+#define sleep thread_delay
+#else
+#include "lib/syscall.h"
+#endif
+
+int sleep_cmd_handler(list_ifc *args) {
     int size = args->size(args);
     if (size == 2) {
         const list_node *node = args->get_front(args);
@@ -16,4 +22,6 @@ static int sleep_cmd_handler(list_ifc *args) {
     return -1;
 }
 
+#if KERNEL
 TERMINAL_CMD(sleep, sleep_cmd_handler);
+#endif

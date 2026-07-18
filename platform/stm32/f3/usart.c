@@ -2,7 +2,8 @@
 #include "arch/core.h"
 #include "arch/nvic.h"
 #include "kernel/memory.h"
-#include "kernel/syscall.h"
+#include "kernel/thread.h"
+#include "lib/syscall.h"
 
 #define OFFSET_CR1   0
 #define OFFSET_CR2   1
@@ -149,11 +150,11 @@ static int usart_iface_init(usart_iface *iface, const usart_config *config) {
     //! set baudrate divisor
     *(ctx->register_base + OFFSET_BRR)  = baud_rate_divisor;
     //! enable receiver/transmitter
-    *(ctx->register_base + OFFSET_CR1) |= (BIT2 | BIT3);
+    *(ctx->register_base + OFFSET_CR1) |= (BIT(2) | BIT(3));
     //! enable RXNE interrupt
-    *(ctx->register_base + OFFSET_CR1) |= BIT5;
+    *(ctx->register_base + OFFSET_CR1) |= BIT(5);
     //! enable usart
-    *(ctx->register_base + OFFSET_CR1) |= BIT0;
+    *(ctx->register_base + OFFSET_CR1) |= BIT(0);
 
     switch ((usart) ctx->register_base) {
 #ifdef HAS_USART1
@@ -197,7 +198,7 @@ static int usart_iface_init(usart_iface *iface, const usart_config *config) {
  * @return     RXNE flag
  */
 static int usart_receiver_available(usart_ctx *ctx) {
-    return (*(ctx->register_base + OFFSET_ISR) & BIT5);
+    return (*(ctx->register_base + OFFSET_ISR) & BIT(5));
 }
 
 /**
@@ -208,7 +209,7 @@ static int usart_receiver_available(usart_ctx *ctx) {
  * @return     TXE flag
  */
 static int usart_transmitter_available(usart_ctx *ctx) {
-    return (*(ctx->register_base + OFFSET_ISR) & BIT7);
+    return (*(ctx->register_base + OFFSET_ISR) & BIT(7));
 }
 
 /**
@@ -296,7 +297,9 @@ static char *usart_buffer_drain(usart_iface *iface) {
     usart_ctx *ctx = (usart_ctx*) iface;
 
     while (!ctx->buffer_locked) {
-        wait(iface);
+        extern void sv_schedule_routine(void*);
+        thread_suspend(thread_get(NULL), iface);
+        sv_schedule_routine(NULL);
     }
 
     //! set null string terminator
@@ -320,7 +323,7 @@ static int usart_buffer_consume(usart_iface *iface) {
     while (usart_receiver_available(ctx)) {
         if (ctx->buffer_locked) {
             //! ingnore all incomming data while buffer is not drained
-            *(ctx->register_base + OFFSET_RQR) |= BIT3;
+            *(ctx->register_base + OFFSET_RQR) |= BIT(3);
 
             continue;
         }
@@ -339,7 +342,7 @@ static int usart_buffer_consume(usart_iface *iface) {
                 }
                 break;
             case '\r':
-                *(ctx->register_base + OFFSET_RQR) |= BIT3;
+                *(ctx->register_base + OFFSET_RQR) |= BIT(3);
                 usart_puts(iface, "\r\n");
                 ctx->buffer_locked = 1;
                 ready = 1;
@@ -388,27 +391,27 @@ static usart_iface *usart_iface_create(usart usart_base) {
     switch (usart_base) {
 #ifdef HAS_USART1
         case USART1:
-            RCC_APB2ENR |= BIT14;
+            RCC_APB2ENR |= BIT(14);
             break;
 #endif
 #ifdef HAS_USART2
         case USART2:
-            RCC_APB1ENR |= BIT17;
+            RCC_APB1ENR |= BIT(17);
             break;
 #endif
 #ifdef HAS_USART3
         case USART3:
-            RCC_APB1ENR |= BIT18;
+            RCC_APB1ENR |= BIT(18);
             break;
 #endif
 #ifdef HAS_USART4
         case USART4:
-            RCC_APB1ENR |= BIT19;
+            RCC_APB1ENR |= BIT(19);
             break;
 #endif
 #ifdef HAS_USART5
         case USART5:
-            RCC_APB1ENR |= BIT20;
+            RCC_APB1ENR |= BIT(20);
             break;
 #endif
         default:

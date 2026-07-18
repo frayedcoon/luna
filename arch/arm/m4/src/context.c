@@ -102,3 +102,9 @@ void core_context_deinit(core_context *ctx) {
     cell_free(ctx->sp_base);
     cell_free(ctx->sw_frame);
 }
+
+int is_handler_mode(void) {
+    uint32_t ipsr;
+    asm volatile("mrs %0, ipsr" : "=r"(ipsr));
+    return ipsr != 0;
+}

@@ -2,10 +2,12 @@
 #include "driver/dht.h"
 #include "target/cfg.h"
 #include "kernel/thread.h"
-#include "kernel/syscall.h"
+#include "lib/syscall.h"
 #include "platform/clock.h"
 #include "platform/timer.h"
 #include "common/log.h"
+#include "common/sys.h"
+#include "srv/kernel_api.h"
 
 #define SENSOR_MAX_FAILURES 10
 
@@ -37,37 +39,21 @@ static uint32_t sensor_period = DEFAULT_SENSOR_PERIOD;
 
 static int dht_enabled = 1;
 
-static void sensor_loop(void) {
-    timer_init(TIM3, &tim3_config);
+typedef enum sensor_control_t {
+    SENSOR_SET_PERIOD  = 0x00,
+    SENSOR_SET_ENABLED = 0x01,
+    SENSOR_GET_PERIOD  = 0x02,
+    SENSOR_PRINT_STAT  = 0x03,
+} sensor_control;
 
-    dht_init(&dht_sensor_config);
+typedef struct sensor_command_t {
+    uint8_t command;
+    uint32_t arg1;
+    char name[16];
+} __attribute__((packed)) sensor_command;
 
-    dht_iface *iface_dht = dht_iface_get();
-
-    uint32_t dht_failure_counter = 0;
-
-    while (1) {
-
-        if (iface_dht && dht_enabled) {
-            if (!iface_dht->read(iface_dht)) {
-                dht_failure_counter++;
-            } else {
-                dht_failure_counter = 0;
-            }
-        }
-
-        if (dht_failure_counter > SENSOR_MAX_FAILURES) {
-            LOG_ERR("[DHT] too many consequent failures, disabling sensor");
-            dht_failure_counter = 0;
-            dht_enabled = 0;
-        }
-
-        sleep(sensor_period);
-    }
-}
-
-void sensors_set_period(uint32_t seconds) {
-    sensor_period = seconds;
+void sensors_set_period(uint32_t msec) {
+    sensor_period = msec;
 }
 
 void sensors_set_enabled(char *sensor_name, int enabled) {
@@ -94,4 +80,76 @@ void sensors_print_stat(char *sensor_name) {
     }
 }
 
-KERNEL_SRV(sensor, sensor_loop, 128, 2);
+static void sensor_loop(void) {
+    timer_init(TIM3, &tim3_config);
+
+    dht_init(&dht_sensor_config);
+
+    dht_iface *iface_dht = dht_iface_get();
+
+    uint32_t dht_failure_counter = 0;
+
+    int ret = ksocket(SENSOR_PORT);
+    ASSERT(!ret);
+
+    int last_read_time = clock_get();
+
+    while (1) {
+        const void *client = klisten(SENSOR_PORT);
+        if (client) {
+            const void *conn = kaccept(SENSOR_PORT, client, 0);
+            if (!conn) {
+                LOG_DBG("Failed to accept sensor connection");
+            }
+        }
+
+        const void *conn = kselect(SENSOR_PORT);
+        if (conn) {
+            sensor_command cmd;
+            int ret = ktimed_read(conn, &cmd, sizeof(sensor_command), 100);
+            if (ret == sizeof(sensor_command)) {
+                int32_t reply = 0;
+                switch (cmd.command) {
+                    case SENSOR_SET_PERIOD:
+                        sensor_period = cmd.arg1;
+                        break;
+                    case SENSOR_SET_ENABLED:
+                        sensors_set_enabled(cmd.name, cmd.arg1);
+                        break;
+                    case SENSOR_GET_PERIOD:
+                        reply = sensor_period;
+                        break;
+                    case SENSOR_PRINT_STAT:
+                        sensors_print_stat(cmd.name);
+                        break;
+                    default:
+                        reply = -2;
+                        break;
+                }
+                kwrite(conn, &reply, sizeof(int32_t));
+            }
+        }
+
+        if (clock_get() - last_read_time >= (int)sensor_period) {
+            if (iface_dht && dht_enabled) {
+                if (!iface_dht->read(iface_dht)) {
+                    dht_failure_counter++;
+                } else {
+                    dht_failure_counter = 0;
+                }
+            }
+
+            if (dht_failure_counter > SENSOR_MAX_FAILURES) {
+                LOG_ERR("[DHT] too many consequent failures, disabling sensor");
+                dht_failure_counter = 0;
+                dht_enabled = 0;
+            }
+
+            last_read_time = clock_get();
+        }
+
+        ksleep(1);
+    }
+}
+
+KERNEL_SRV(sensor, sensor_loop, 1024, 2);

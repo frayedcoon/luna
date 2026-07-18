@@ -9,6 +9,26 @@
 #include "common/log.h"
 #include "target/cfg.h"
 
+#define DYNSYM_ENTRY_SIZE 4
+
+typedef struct rel_plt_t {
+    uint32_t addr;
+    uint32_t type : 8;
+    uint32_t idx  : 24;
+} __attribute__((packed)) rel_plt;
+
+extern uint32_t GOT_PLT_START;
+extern uint32_t GOT_PLT_END;
+
+extern uint32_t DYNSYM_START;
+extern uint32_t DYNSYM_END;
+
+extern rel_plt REL_PLT_START;
+extern rel_plt REL_PLT_END;
+
+extern char    DYNSTR_START;
+extern char    DYNSTR_END;
+
 /**
  * @brief      basic threads initialization and user mode switch
  */
@@ -33,8 +53,7 @@ void init_subsystems(void) {
     gpio_init();
     terminal_init();
 
-    int ret = init_threading();
-    if (ret) {
+    if (init_threading()) {
         LOG_ERR("Failed to init threading");
     }
 

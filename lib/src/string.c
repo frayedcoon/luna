@@ -1,5 +1,29 @@
 #include "lib/string.h"
+#include "common/sys.h"
+#include "arch/context.h"
+#include "arch/svc.h"
 #include "kernel/memory.h"
+
+static int putc(char **pbuffer, char *ebuffer, char ch) {
+    if (ebuffer - *pbuffer <= 0) {
+        return 0;
+    }
+    *(*pbuffer)++ = ch;
+    **pbuffer = '\0';
+    return 1;
+}
+
+static int puts(char **pbuffer, char *ebuffer, const char *s, unsigned int len) {
+    if ((unsigned int)(ebuffer - *pbuffer) < len) {
+        return 0;
+    }
+
+    for (unsigned int i = 0; i < len; i++) {
+        *(*pbuffer)++ = s[i];
+    }
+    **pbuffer = '\0';
+    return len;
+}
 
 int strncmp(const char *str1, const char *str2, int n) {
     while (n && *str1 && (*str1 == *str2)) {
@@ -40,38 +64,16 @@ int strnlen(const char *str, uint32_t size) {
 int vsnprintf(char *buffer, unsigned int buffer_len,
     const char *fmt, va_list va) {
     char *pbuffer = buffer;
+    char *ebuffer = &buffer[buffer_len];
     char buf[STR_BUF_SIZE];
     char ch;
-
-    int putc(char ch) {
-        if ((unsigned int)((pbuffer - buffer) + 1) >= buffer_len) {
-            return 0;
-        }
-        *(pbuffer++) = ch;
-        *(pbuffer) = '\0';
-        return 1;
-    }
-
-    int puts(char *s, unsigned int len) {
-        unsigned int i;
-
-        if (buffer_len - (pbuffer - buffer) - 1 < len) {
-            len = buffer_len - (pbuffer - buffer) - 1;
-        }
-
-        for (i = 0; i < len; i++) {
-            *(pbuffer++) = s[i];
-        }
-        *(pbuffer) = '\0';
-        return len;
-    }
 
     while ((ch = *(fmt++))) {
         if ((unsigned int)((pbuffer - buffer) + 1) >= buffer_len) {
             break;
         }
         if (ch != '%') {
-            putc(ch);
+            putc(&pbuffer, ebuffer, ch);
         } else {
             char zero_pad = 0;
             char *ptr;
@@ -97,23 +99,23 @@ int vsnprintf(char *buffer, unsigned int buffer_len,
                 case 'd':
                     len = itoa(va_arg(va, unsigned int), 10, 0, (ch == 'u'),
                         buf, zero_pad);
-                    puts(buf, len);
+                    puts(&pbuffer, ebuffer, buf, len);
                     break;
                 case 'x':
                 case 'X':
                     len = itoa(va_arg(va, unsigned int), 16, (ch == 'X'), 1,
                         buf, zero_pad);
-                    puts(buf, len);
+                    puts(&pbuffer, ebuffer, buf, len);
                     break;
                 case 'c' :
-                    putc((char)(va_arg(va, int)));
+                    putc(&pbuffer, ebuffer, (char)(va_arg(va, int)));
                     break;
                 case 's' :
                     ptr = va_arg(va, char*);
-                    puts(ptr, strlen(ptr));
+                    puts(&pbuffer, ebuffer, ptr, strlen(ptr));
                     break;
                 default:
-                    putc(ch);
+                    putc(&pbuffer, ebuffer, ch);
                     break;
             }
         }
@@ -122,19 +124,39 @@ int vsnprintf(char *buffer, unsigned int buffer_len,
     return pbuffer - buffer;
 }
 
-void vfprintf(usart stdio, const char *fmt, va_list va) {
+void vfprintf(usart io, const char *fmt, va_list va) {
     char buf[STR_BUF_SIZE];
     char ch;
 
-    usart_iface *stdio_iface = usart_iface_get(stdio);
+    usart_iface *stdio_iface = NULL;
+    switch (io) {
+        case STDIO:
+            if (is_handler_mode()) {
+                extern usart_iface *stdio;
+                stdio_iface = stdio;
+            } else {
+                ptr_request req = {
+                    .ptr = stdio_iface,
+                };
+
+                sv_call(SVC_STDIO, &req);
+                stdio_iface = (void *) req.ptr;
+                if (!stdio_iface) {
+                    return;
+                }
+            }
+            break;
+        default:
+            return;
+    }
 
     while ((ch = *(fmt++))) {
         if (ch != '%') {
             stdio_iface->putc(stdio_iface, ch);
         } else {
             char zero_pad = 0;
-            char *ptr;
-            unsigned int len;
+            char *ptr = NULL;
+            unsigned int len = 0;
 
             ch = *(fmt++);
 
@@ -164,12 +186,30 @@ void vfprintf(usart stdio, const char *fmt, va_list va) {
                         buf, zero_pad);
                     stdio_iface->nputs(stdio_iface, buf, len);
                     break;
+                case 'p':
+                    stdio_iface->nputs(stdio_iface, "0x", 2);
+                    len = itoa(va_arg(va, unsigned int), 16, 0, 1,
+                        buf, 8);
+                    stdio_iface->nputs(stdio_iface, buf, len);
+                    break;
                 case 'c' :
                     stdio_iface->putc(stdio_iface, (char)(va_arg(va, int)));
                     break;
                 case 's' :
                     ptr = va_arg(va, char*);
-                    stdio_iface->nputs(stdio_iface, ptr, strlen(ptr));
+
+                    len = strlen(ptr);
+                    if (len < zero_pad) {
+                        zero_pad = zero_pad - len;
+                    } else if (zero_pad) {
+                        len = zero_pad;
+                        zero_pad = 0;
+                    }
+
+                    stdio_iface->nputs(stdio_iface, ptr, len);
+                    for (int i = 0; i < zero_pad; ++i) {
+                        stdio_iface->putc(stdio_iface, ' ');
+                    }
                     break;
                 default:
                     stdio_iface->putc(stdio_iface, ch);
@@ -416,4 +456,24 @@ void *memchr(const void *s, int c, int n) {
     }
 
     return 0;
+}
+
+void hexdump(const void *buf, unsigned int len, unsigned int line_size) {
+    if (!buf || !len) {
+        return;
+    }
+
+    const uint8_t *ptr = buf;
+
+    if (!line_size) {
+        line_size = 16;
+    }
+
+    for (const uint8_t *p = ptr; p < &ptr[len]; ++p) {
+        printf("%02X ", *p);
+        if ((p - ptr) % line_size == (line_size - 1)) {
+            printf("\n");
+        }
+    }
+    printf("\n");
 }

@@ -3,6 +3,7 @@
 #include "arch/nvic.h"
 #include "arch/handler.h"
 #include "arch/svc.h"
+#include "kernel/kernel.h"
 
 const void * Vectors[] __attribute__((section(".vectors"))) = {
     (void *) &STACK_END, /* Initial MSP value */

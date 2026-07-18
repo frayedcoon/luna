@@ -157,10 +157,10 @@ static void timer_enable(timer_iface *iface, int enabled) {
 
     if (enabled) {
         //! enabling timer
-        *(ctx->register_base + OFFSET_CR1) |=  BIT0;
+        *(ctx->register_base + OFFSET_CR1) |=  BIT(0);
     } else {
         //! disabling timer
-        *(ctx->register_base + OFFSET_CR1) &= ~BIT0;
+        *(ctx->register_base + OFFSET_CR1) &= ~BIT(0);
     }
 }
 
@@ -228,57 +228,57 @@ static timer_iface *timer_iface_create(timer timer_base) {
     switch (timer_base) {
 #ifdef HAS_TIM1
         case TIM1:
-            RCC_APB2ENR   |= BIT11;
+            RCC_APB2ENR   |= BIT(11);
             break;
 #endif
 #ifdef HAS_TIM2
         case TIM2:
-            RCC_APB1ENR   |= BIT0;
+            RCC_APB1ENR   |= BIT(0);
             break;
 #endif
 #ifdef HAS_TIM3
         case TIM3:
-            RCC_APB1ENR   |= BIT1;
+            RCC_APB1ENR   |= BIT(1);
             break;
 #endif
 #ifdef HAS_TIM4
         case TIM4:
-            RCC_APB1ENR   |= BIT2;
+            RCC_APB1ENR   |= BIT(2);
             break;
 #endif
 #ifdef HAS_TIM6
         case TIM6:
-            RCC_APB1ENR   |= BIT4;
+            RCC_APB1ENR   |= BIT(4);
             break;
 #endif
 #ifdef HAS_TIM7
         case TIM7:
-            RCC_APB1ENR   |= BIT5;
+            RCC_APB1ENR   |= BIT(5);
             break;
 #endif
 #ifdef HAS_TIM8
         case TIM8:
-            RCC_APB2ENR   |= BIT13;
+            RCC_APB2ENR   |= BIT(13);
             break;
 #endif
 #ifdef HAS_TIM15
         case TIM15:
-            RCC_APB2ENR   |= BIT16;
+            RCC_APB2ENR   |= BIT(16);
             break;
 #endif
 #ifdef HAS_TIM16
         case TIM16:
-            RCC_APB2ENR   |= BIT17;
+            RCC_APB2ENR   |= BIT(17);
             break;
 #endif
 #ifdef HAS_TIM17
         case TIM17:
-            RCC_APB2ENR   |= BIT18;
+            RCC_APB2ENR   |= BIT(18);
             break;
 #endif
 #ifdef HAS_TIM20
         case TIM20:
-            RCC_APB2ENR   |= BIT20;
+            RCC_APB2ENR   |= BIT(20);
             break;
 #endif
         default:
@@ -303,8 +303,8 @@ static int timer_iface_init(timer_iface *iface, const timer_config *config) {
     }
 
     uint32_t tmp_reg = *(ctx->register_base + OFFSET_CR1);
-    tmp_reg &= ~(BIT4 | BIT5 | BIT6);
-    tmp_reg |= config->counter_mode | BIT11;
+    tmp_reg &= ~(BIT(4) | BIT(5) | BIT(6));
+    tmp_reg |= config->counter_mode | BIT(11);
 
     *(ctx->register_base + OFFSET_CR1) = tmp_reg;
     *(ctx->register_base + OFFSET_ARR) = config->period;

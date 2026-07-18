@@ -3,10 +3,11 @@
 #include "target/cfg.h"
 #include "common/def.h"
 #include "lib/string.h"
-#include "kernel/syscall.h"
+#include "lib/syscall.h"
 #include "kernel/thread.h"
 #include "common/log.h"
 #include "common/sys.h"
+#include "srv/kernel_api.h"
 
 #define LED_SOCK_BUFFER_SIZE       32
 
@@ -40,13 +41,13 @@ static void led_init(void) {
 void led_loop(void) {
     led_init();
 
-    int ret = socket(LED_PORT);
+    int ret = ksocket(LED_PORT);
     ASSERT(!ret);
 
     while (1) {
-        const void *client = listen(LED_PORT);
+        const void *client = klisten(LED_PORT);
         if (client) {
-            const void * conn = accept(LED_PORT, client, 0);
+            const void * conn = kaccept(LED_PORT, client, 0);
             if (!conn) {
                 LOG_DBG("Failed to accept sock connection");
             }
@@ -54,11 +55,11 @@ void led_loop(void) {
 
         char io_buffer[LED_SOCK_BUFFER_SIZE];
 
-        const void *conn = select(LED_PORT);
+        const void *conn = kselect(LED_PORT);
         if (conn) {
             int32_t reply = 0;
 
-            int ret = timed_read(conn, io_buffer, 8, 100);
+            int ret = ktimed_read(conn, io_buffer, 8, 100);
             if (ret > 0) {
                 if (strncmp(io_buffer, "1", 2) == 0) {
                     LOG_DBG("Enable control received");
@@ -74,7 +75,7 @@ void led_loop(void) {
                     reply = -1;
                 }
 
-                ret = write(conn, (char*) &reply, sizeof(int32_t));
+                ret = kwrite(conn, (char*) &reply, sizeof(int32_t));
                 if (ret < 0) {
                     LOG_ERR("Failed to respond control signal");
                 }
@@ -85,7 +86,7 @@ void led_loop(void) {
             led_gpio_iface->toggle(led_gpio_iface, LED_GPIO_PIN);
         }
 
-        sleep(led_interval);
+        ksleep(led_interval);
     }
 }
 
