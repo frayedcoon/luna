@@ -91,7 +91,7 @@ static void print_fault(uint32_t * stack, uint32_t exc) {
 
         uint8_t flags = thread->data->state.flags;
 
-        kprintf("%c|%c|%c|%c|0x%x/0x%x|%s\n",
+        kprintf("%c|%c|%c|%c|0x%04x/0x%04x|%s\n",
             (flags & THREAD_RUNNING) ? 'R' : '.',
             (flags & THREAD_ACTIVE) ? 'A' : '.',
             (flags & THREAD_ALIVE) ? 'L' : '.',

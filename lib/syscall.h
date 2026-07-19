@@ -7,7 +7,9 @@ typedef enum service_ports_t {
     VFS_PORT = 0x00,
     LED_PORT = 0x01,
     SENSOR_PORT = 0x02,
+    ELRS_PORT = 0x03,
 } service_ports;
+
 
 #if !KERNEL
 
