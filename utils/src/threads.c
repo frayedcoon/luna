@@ -11,7 +11,7 @@ static int threads_cmd_handler(list_ifc *args) {
         foreach_srv(srv) {
             uint8_t flags = srv->data->state.flags;
 
-            printf("%c|%c|%c|%c|0x%x/0x%x|%s %dms\n",
+            printf("%c|%c|%c|%c|0x%04x/0x%04x|%-10s %dms\n",
                 (flags & THREAD_RUNNING) ? 'R' : '.',
                 (flags & THREAD_ACTIVE) ? 'A' : '.',
                 (flags & THREAD_ALIVE) ? 'L' : '.',
@@ -31,7 +31,7 @@ static int threads_cmd_handler(list_ifc *args) {
 
             uint8_t flags = thread->data->state.flags;
 
-            printf("%c|%c|%c|%c|0x%x/0x%x|%s %dms\n",
+            printf("%c|%c|%c|%c|0x%04x/0x%04x|%-10s %dms\n",
                 (flags & THREAD_RUNNING) ? 'R' : '.',
                 (flags & THREAD_ACTIVE) ? 'A' : '.',
                 (flags & THREAD_ALIVE) ? 'L' : '.',

@@ -71,6 +71,23 @@ ifeq ($(HAS_BMP280), 1)
 CC_FLAGS                += -DHAS_BMP280=1
 endif
 
+ifeq ($(HAS_SRV_LED), 1)
+CC_FLAGS                += -DHAS_SRV_LED=1
+endif
+
+ifeq ($(HAS_SRV_SENSOR), 1)
+CC_FLAGS                += -DHAS_SRV_SENSOR=1
+endif
+
+ifeq ($(HAS_SRV_VFS), 1)
+CC_FLAGS                += -DHAS_SRV_VFS=1
+endif
+
+ifeq ($(HAS_SRV_ELRS), 1)
+CC_FLAGS                += -DHAS_SRV_ELRS=1
+endif
+
+
 LD_FLAGS                := -T $(LD_SCRIPT) --cref \
                            -Map $(PROJECT_MAP)
 
