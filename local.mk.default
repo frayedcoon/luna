@@ -7,3 +7,8 @@ SERIAL_COMMUNICATION    ?= minicom -o -D
 SERIAL_DEVICE           ?= /dev/ttyACM0
 
 CMD_EXECUTABLE          ?= 0
+
+HAS_DHT                 ?= 0
+HAS_MPU6050             ?= 0
+HAS_BMP280              ?= 0
+
