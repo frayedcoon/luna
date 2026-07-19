@@ -7,20 +7,6 @@
 
 
 
-typedef enum sensor_control_t {
-    SENSOR_SET_PERIOD  = 0x00,
-    SENSOR_SET_ENABLED = 0x01,
-    SENSOR_GET_PERIOD  = 0x02,
-    SENSOR_PRINT_STAT  = 0x03,
-    SENSOR_GET_FAILS   = 0x04,
-    SENSOR_RESET_GROUND = 0x05,
-} sensor_control;
-
-typedef struct sensor_command_t {
-    uint8_t command;
-    uint32_t arg1;
-    char name[16];
-} __attribute__((packed)) sensor_command;
 
 void sensors_set_period(const char *sensor_name, uint32_t msec) {
     ENTRY();
@@ -110,18 +96,44 @@ uint32_t sensors_get_fails(const char *sensor_name) {
     EXIT(fails);
 }
 
-void sensors_reset_ground(const char *sensor_name) {
+int sensors_control(const char *sensor_name, uint32_t cmd_code, uint32_t arg) {
     ENTRY();
+    int result = -1;
     const void *conn = connect(SENSOR_PORT, 0);
     if (conn) {
         sensor_command cmd = {
-            .command = SENSOR_RESET_GROUND,
+            .command = SENSOR_IOCTL,
+            .arg1 = cmd_code,
+            .arg2 = arg,
         };
         strcpy(cmd.name, sensor_name);
         write(conn, &cmd, sizeof(sensor_command));
         int32_t reply = 0;
-        timed_read(conn, &reply, sizeof(int32_t), 100);
+        if (timed_read(conn, &reply, sizeof(int32_t), 100) == sizeof(int32_t)) {
+            result = reply;
+        }
         close(conn);
     }
-    EXIT_VOID();
+    EXIT(result);
+}
+
+int sensors_get_names(char names[8][16]) {
+    ENTRY();
+    int count = 0;
+    const void *conn = connect(SENSOR_PORT, 0);
+    if (conn) {
+        sensor_command cmd = {
+            .command = SENSOR_GET_LIST,
+        };
+        write(conn, &cmd, sizeof(sensor_command));
+        sensor_list_reply reply;
+        if (timed_read(conn, &reply, sizeof(sensor_list_reply), 100) == sizeof(sensor_list_reply)) {
+            for (int i = 0; i < reply.count && i < 8; i++) {
+                strcpy(names[i], reply.names[i]);
+            }
+            count = reply.count;
+        }
+        close(conn);
+    }
+    EXIT(count);
 }

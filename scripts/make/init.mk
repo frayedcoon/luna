@@ -58,6 +58,19 @@ CC_FLAGS                := -mcpu=cortex-$(CORE) -mthumb -g -ffreestanding \
                            -std=c23 -fomit-frame-pointer -Werror -fno-plt -mlong-calls \
                            -Wall -Wextra -mfloat-abi=soft -mapcs-frame \
                            -mlittle-endian -specs=nosys.specs -ffunction-sections
+
+ifeq ($(HAS_DHT), 1)
+CC_FLAGS                += -DHAS_DHT=1
+endif
+
+ifeq ($(HAS_MPU6050), 1)
+CC_FLAGS                += -DHAS_MPU6050=1
+endif
+
+ifeq ($(HAS_BMP280), 1)
+CC_FLAGS                += -DHAS_BMP280=1
+endif
+
 LD_FLAGS                := -T $(LD_SCRIPT) --cref \
                            -Map $(PROJECT_MAP)
 
